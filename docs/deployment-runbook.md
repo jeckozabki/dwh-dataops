@@ -85,7 +85,7 @@ Split a destructive change across releases, so that each release stays reversibl
 
 ## 6. Production
 
-Production deployment is not automated (brief §9). A release tag (M8) packages the dacpac together with its deploy report and the rollback script against the previous release. A production deployment, done outside this project, uses the same `deploy.sh`/`rollback.sh` rules: drift check, classification and approval.
+Production deployment is not automated (brief §9). A release tag `vX.Y.Z` runs the `release-package` CI job (`scripts/release-package.sh`). It packages the dacpac with its forward script and deploy report, the classification, and the rollback script against the previous release tag. A production deployment, done outside this project, uses the same `deploy.sh`/`rollback.sh` rules: drift check, classification and approval.
 
 ## 7. Where things are
 

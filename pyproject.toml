@@ -36,6 +36,8 @@ python-preference = "only-managed"
 line-length = 100
 target-version = "py313"
 src = ["src/python", "tests"]
+# CI keeps the uv/NuGet caches inside the project directory (.gitlab-ci.yml)
+extend-exclude = [".cache"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]

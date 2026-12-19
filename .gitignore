@@ -23,6 +23,7 @@ artifacts/
 
 # --- Python ---
 .venv/
+.cache/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -42,3 +43,4 @@ reports/
 
 # --- Claude Code local settings ---
 .claude/settings.local.json
+release/

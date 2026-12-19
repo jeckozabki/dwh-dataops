@@ -15,7 +15,7 @@ for p in DwhDemo AdventureWorksSource; do
     (cd "$REPO_ROOT/src/sql" && tar --exclude=bin --exclude=obj -cf - "$p") | tar -xf - -C "$work/src/sql"
 done
 cp "$REPO_ROOT/global.json" "$work/"
-patch -s -d "$work/src/sql" -p1 < "$patch_file"
+git -C "$work/src/sql" apply -p1 "$patch_file"   # git apply: no extra tool needed in CI
 dotnet build "$work/src/sql/DwhDemo/DwhDemo.sqlproj" -c Release -nologo -v quiet >/dev/null
 cp "$work/src/sql/DwhDemo/bin/Release/DwhDemo.dacpac" \
    "$work/src/sql/AdventureWorksSource/bin/Release/AdventureWorksSource.dacpac" "$out/"

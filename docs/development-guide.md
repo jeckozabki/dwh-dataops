@@ -271,6 +271,26 @@ See [deployment-runbook.md](deployment-runbook.md). In short:
 - `make rollback-uat REF=<ref>` applies a deployment's rollback script, after confirmation.
 - Irreversible changes are blocked unless explicitly approved.
 
+## 11. Continuous integration (GitLab)
+
+`.gitlab-ci.yml` runs on merge requests, on `develop` and `main`, and on release tags `vX.Y.Z`. Feature branches without an MR get no pipeline, which saves CI minutes.
+
+| Stage | Job | What it does |
+|---|---|---|
+| validate | `lint` | ruff, ruff format, mypy (package, tests, `deploytool.py`), sqlfluff |
+| validate | `unit` | Unit tests with JUnit output and a Cobertura coverage report (fails under 85%) |
+| validate | `secret_detection` | GitLab secret detection template |
+| build | `build` | `scripts/build.sh`; dacpacs and `SHA256SUMS` as job artifacts |
+| test | `integration` | A throwaway SQL Server **service container**, then `scripts/run-db-suites.sh`: fixture databases, then the integration, DQ, smoke and deploy/rollback suites. This is the same script `make test` runs locally. |
+| package | `release-package` | Tags only. `scripts/release-package.sh`: this release's dacpacs, plus the forward script and deploy report, classification, and rollback script against the previous tag. Nothing is deployed. |
+
+Notes:
+- **Pins:** the job image (`mcr.microsoft.com/dotnet/sdk:10.0`) and the SQL Server service image are pinned by digest. uv is downloaded at a pinned version and checked against its SHA-256. The uv, Python and NuGet caches live in `.cache/` (gitignored, excluded from linting).
+- **Driver library:** mssql-python needs `libltdl7` at runtime, and the SDK image lacks it, so the integration job installs it with apt.
+- **CI/CD variable:** `MSSQL_CI_SA_PASSWORD` (masked, hidden, not protected so MR pipelines can use it). It is the SA password of the service container only.
+- **Deploy suite:** the service container's machine name is generated, so `run-db-suites.sh` passes it to the deploy suite as `DEPLOY_EXPECTED_SERVER`. It only does this after the fixture guard has proven that the instance is disposable.
+- **Reproducing a CI failure locally:** `make test` runs the same suites against `sqlserver-test`.
+
 ## Troubleshooting
 
 - **Python or other host clients can't connect to `localhost`.** On this host `localhost` resolves to IPv6 `::1` first, but the ports are published on `127.0.0.1` only. Use `127.0.0.1,14330` as the server address, not `localhost`.

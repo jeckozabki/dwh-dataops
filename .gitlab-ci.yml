@@ -1,0 +1,151 @@
+# GitLab CI for the DWH DataOps demonstrator (brief §9).
+#   validate : lint (ruff, mypy, sqlfluff), unit tests + coverage, secret detection
+#   build    : SQL projects -> dacpacs (warnings are errors)
+#   test     : fixture databases on a throwaway SQL Server service; integration, DQ, smoke and
+#              deploy/rollback suites (scripts/run-db-suites.sh, the same script `make test` runs)
+#   package  : on release tags vX.Y.Z only: dacpac + offline forward/rollback scripts vs the
+#              previous release. Nothing is ever deployed from shared runners.
+# UAT deployment is a manual job on a local runner (M9). Production is never deployed by CI.
+# Required CI/CD variable: MSSQL_CI_SA_PASSWORD (masked, hidden; SA password of the throwaway
+# service container only - it grants access to nothing else).
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never                       # the MR pipeline covers it; no duplicate branch pipeline
+    - if: $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+stages: [validate, build, test, package]
+
+include:
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+variables:
+  # mcr.microsoft.com/dotnet/sdk:10.0 (Ubuntu 24.04), pinned by digest
+  CI_IMAGE: mcr.microsoft.com/dotnet/sdk:10.0@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e
+  MSSQL_IMAGE: mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
+  UV_VERSION: "0.11.7"
+  UV_SHA256: 6681d691eb7f9c00ac6a3af54252f7ab29ae72f0c8f95bdc7f9d1401c23ea868
+  UV_CACHE_DIR: $CI_PROJECT_DIR/.cache/uv
+  UV_PYTHON_INSTALL_DIR: $CI_PROJECT_DIR/.cache/uv-python
+  UV_LINK_MODE: copy
+  NUGET_PACKAGES: $CI_PROJECT_DIR/.cache/nuget
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  AST_ENABLE_MR_PIPELINES: "true"       # run secret detection in MR pipelines
+
+default:
+  image: $CI_IMAGE
+  interruptible: true
+  cache:
+    key:
+      files: [uv.lock, global.json]
+    paths: [.cache/]
+  before_script:
+    - curl -fsSL -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+    - echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c -
+    - tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1
+    - uv sync --frozen
+    - export PATH="$CI_PROJECT_DIR/.venv/bin:$PATH"
+
+# ---------------------------------------------------------------- validate
+lint:
+  stage: validate
+  script:
+    - uv run ruff check .
+    - uv run ruff format --check .
+    - uv run mypy
+    - MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
+    - MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py
+    - uv run sqlfluff lint
+
+unit:
+  stage: validate
+  script:
+    - mkdir -p reports
+    - >-
+      uv run pytest tests/unit --cov=dwh_etl --cov-report=term-missing
+      --cov-report=xml:reports/coverage.xml --cov-fail-under=85
+      --junitxml=reports/junit-unit.xml
+  coverage: '/^TOTAL.*\s(\d+(?:\.\d+)?)%/'
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    reports:
+      junit: reports/junit-unit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: reports/coverage.xml
+
+secret_detection:
+  stage: validate
+  before_script: []
+  cache: []
+
+# ---------------------------------------------------------------- build
+build:
+  stage: build
+  needs: []
+  script:
+    - dotnet tool restore
+    - ./scripts/build.sh
+  artifacts:
+    expire_in: 2 weeks
+    paths:
+      - artifacts/dacpac/
+
+# ---------------------------------------------------------------- test
+integration:
+  stage: test
+  needs: [build]
+  timeout: 30m
+  services:
+    - name: $MSSQL_IMAGE
+      alias: mssql
+      variables:
+        ACCEPT_EULA: "Y"
+        MSSQL_PID: Developer
+        MSSQL_SA_PASSWORD: $MSSQL_CI_SA_PASSWORD
+  variables:
+    DWH_SQL_HOST: mssql
+    DWH_SQL_PORT: "1433"
+    DWH_SQL_USER: sa
+    DWH_SQL_PASSWORD: $MSSQL_CI_SA_PASSWORD
+    DWH_TRUST_SERVER_CERT: "true"
+  script:
+    - test -n "$MSSQL_CI_SA_PASSWORD" || { echo "CI/CD variable MSSQL_CI_SA_PASSWORD is not set"; exit 3; }
+    # mssql-python loads libltdl at runtime; the SDK image does not ship it (krb5 libs it does)
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libltdl7 > /dev/null
+    - dotnet tool restore
+    - ./scripts/run-db-suites.sh
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    paths:
+      - reports/
+      - artifacts/test/deploy.log
+      - artifacts/test/etl-before-smoke.log
+      - artifacts/test/deployments/
+    reports:
+      junit: reports/junit-*.xml
+
+# ---------------------------------------------------------------- package
+release-package:
+  stage: package
+  needs: [build, integration]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  variables:
+    GIT_DEPTH: "0"                      # the previous release tag is built from history
+  script:
+    - git fetch --tags --force
+    - dotnet tool restore
+    - ./scripts/release-package.sh "release/DwhDemo-${CI_COMMIT_TAG}"
+  artifacts:
+    name: DwhDemo-$CI_COMMIT_TAG
+    expire_in: never
+    paths:
+      - release/

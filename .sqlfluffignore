@@ -5,3 +5,8 @@ bin/
 obj/
 artifacts/
 .venv/
+# CI caches (.gitlab-ci.yml)
+.cache/
+# Deployment archives and release packages hold generated SqlPackage scripts (gitignored)
+.data/
+release/

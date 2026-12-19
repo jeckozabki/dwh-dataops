@@ -13,7 +13,8 @@ M2 (source mapping + AdventureWorksSource stub), M3 (DwhDemo SQL project skeleto
 M4 (warehouse model, T-SQL ETL with batch logging and SCD2, data-quality checks),
 M5 (Python ETL runner `dwh-etl` with exit codes and unit tests),
 M6 (deterministic fixtures, pytest integration/DQ/smoke suites, sqlfluff),
-M7 (UAT deployment with generated, tested rollback scripts).
+M7 (UAT deployment with generated, tested rollback scripts),
+M8 (GitLab CI: lint, unit, build, DB suites on a service container, release packages).
 
 ## Prerequisites
 

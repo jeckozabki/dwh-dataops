@@ -51,6 +51,8 @@ implement in small increments → run build/tests → fix → review `git diff` 
   `scripts/deploy.sh` blocks irreversible changes (exit 4) and refuses drift; `scripts/rollback.sh`
   needs `--confirm` plus the typed database name. Keep schema changes reversible
   (expand/migrate/contract); never edit an archived rollback script (its SHA-256 is recorded).
+- CI: `.gitlab-ci.yml` (MRs, develop/main, `vX.Y.Z` tags). The integration job runs
+  `scripts/run-db-suites.sh`, the same script as `make test`. Keep the two in step; images are pinned by digest.
 - SQL lint: `make lint-sql` (sqlfluff, `.sqlfluff`). Do not add rule exclusions or `noqa`
   without a written reason.
 - Conventions: surrogate keys `<Entity>Key INT IDENTITY`, business keys `<Entity>BK`,
