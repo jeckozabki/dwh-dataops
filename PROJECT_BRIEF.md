@@ -53,7 +53,7 @@ Implement the following logical architecture:
 7. DACPAC build and deployment.
 8. GitLab CI/CD pipeline.
 9. UAT deployment environment.
-10. Backup, recovery and release documentation.
+10. Rollback, recovery and release documentation.
 
 ## 5. Business demonstration scenario
 
@@ -150,22 +150,47 @@ Do not implement automatic production deployment.
 
 ## 10. Recovery requirements
 
-Implement a documented recovery strategy.
+Implement a documented recovery strategy based on rollback scripts, not database backups.
+
+Taking a full backup before each deployment, and restoring it after a failure, is not feasible for real warehouse databases:
+- Backups are large and slow.
+- Restoring one discards every change made after it, including ETL loads and other teams' work.
+- Backups are usually owned by a separate platform or DBA function.
+
+Deployment pipelines must not depend on them. Each deployment instead carries its own rollback script, which returns the database schema to the version deployed before it.
+
+Every deployment to UAT, and every release package intended for production, must include a rollback script:
+
+- **Generated automatically** for each deployment, from the version currently deployed on the target to the version being deployed. The rollback script is the reverse of the deployment script.
+- **Scope of the rollback script:**
+  - It removes objects the deployment adds.
+  - It redeploys the previous definitions of changed views, stored procedures and functions.
+  - It reverts changed tables and constraints.
+  - It undoes any data changes made by deployment scripts, such as reference data.
+- **Reviewed and archived** together with the deployment report and the deployment script. It is also recorded in the deployment metadata.
+- **Tested automatically** in CI on a disposable database. The test deploys the new version over the previous one, applies the rollback script, and verifies two things: the schema equals the previous version, and existing data is preserved.
 
 Before a UAT deployment:
 
 - Verify target database.
-- Generate a deployment report.
-- Create a pre-deployment backup.
+- Generate a deployment report and deployment script.
+- Generate the rollback script and classify the deployment as reversible or irreversible.
 - Publish the DACPAC.
 - Run smoke tests.
-- Record deployment metadata.
+- Record deployment metadata, including the rollback script.
 
-Provide a tested backup and restore procedure.
+**Irreversible changes.** A change is irreversible when its rollback script cannot restore the previous state without losing data. Examples are dropping a column or table, narrowing a data type, and destructive data migrations.
 
-Do not assume DACPAC publishing can always be reversed.
+Do not assume DACPAC publishing can always be reversed. Irreversible changes:
+- must be identified automatically;
+- must be blocked unless explicitly approved by a human;
+- should be avoided by splitting them into reversible steps (expand, then migrate, then contract) across releases.
 
-Require explicit human approval for destructive deployment and restore operations.
+**Data loaded after a deployment** (for example ETL batches) is not removed by a rollback. When a rollback removes objects or columns, data stored in them is lost. The rollback script and the runbook must state this.
+
+Provide a tested rollback procedure and a runbook covering two options after a failed deployment: rollback, or fix-forward.
+
+Require explicit human approval for irreversible deployments and for applying a rollback script.
 
 ## 11. AI development requirements
 
@@ -219,7 +244,7 @@ The completed repository must contain:
 - Automated tests.
 - GitLab CI/CD pipeline.
 - DACPAC deployment scripts.
-- Backup and recovery scripts.
+- Rollback script generation, rollback and recovery scripts.
 - Claude Code instructions and skills.
 - Architecture documentation.
 - Development guide.
@@ -230,6 +255,6 @@ The completed repository must contain:
 
 A developer must be able to clone the repository, follow the documented setup instructions, start SQL Server, restore the sample databases, build the SQL project, execute the ETL process, run tests and deploy the DACPAC to UAT.
 
-The demonstration must show a complete feature change from Git feature branch through CI validation and UAT deployment, including a simulated failure and recovery.
+The demonstration must show a complete feature change from Git feature branch through CI validation and UAT deployment, including a simulated failure and recovery by applying the deployment's rollback script.
 
 Prioritize a working, tested and reproducible implementation over architectural complexity.
