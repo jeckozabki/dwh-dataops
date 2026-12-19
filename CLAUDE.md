@@ -1,0 +1,41 @@
+# CLAUDE.md — working rules for this repository
+
+Personal learning project: SQL Server 2022 DWH DataOps demonstrator. Requirements live in
+`PROJECT_BRIEF.md`; read it before any significant task.
+
+## Hard rules
+- Never access corporate databases, repositories, credentials or systems. Only the local
+  Docker SQL Server instances of this project and public AdventureWorks sample data.
+- Never commit passwords, tokens, `.env` files, database backups (`*.bak`), or personal data.
+- Never push, merge, tag, or deploy without explicit approval from the user in the current conversation.
+- Never run destructive database operations (restore, drop, publish with data loss) without
+  explicit human approval.
+- Never modify the AdventureWorks / AdventureWorksDW sample databases.
+- Never claim tests or builds passed unless they were executed in this session; report output.
+- Never suppress SQL build errors or delete objects just to make a build pass.
+- Do not introduce Kubernetes, Airflow, cloud infrastructure or other platforms.
+
+## Workflow for each significant task
+Inspect → identify dependencies → explain plan → define acceptance criteria → identify risks →
+implement in small increments → run build/tests → fix → review `git diff` → report done/remaining.
+
+## Branching
+`main` = release baseline, `develop` = integration (UAT deploys from here),
+`feature/*` from `develop`, MRs target `develop`, release tags `vX.Y.Z` on `main`.
+
+## Toolchain (all pinned, nothing global)
+- .NET SDK 10 LTS via `global.json`; `Microsoft.Build.Sql` SDK version pinned there too.
+- SqlPackage: .NET local tool in `dotnet-tools.json` → `dotnet sqlpackage ...`
+  (pinned to 170.5.96; 170.6.x needs a newer .NET 10 runtime than the dev machine has).
+- Python 3.13 (uv-managed, `python-preference = only-managed`), deps in `pyproject.toml` / `uv.lock`.
+  Run everything via `uv run ...`. DB driver: `mssql-python`.
+- Entry point for all tasks: `make help`.
+
+## Key design decisions
+- UAT = long-lived `sqlserver-uat` container; deployed by a manual GitLab job on a local,
+  project-locked runner (tag `uat-local`) from `develop` only.
+- CI uses deterministic AdventureWorks-shaped fixtures (stub source project + seed data);
+  full AdventureWorks2022 is used locally and in UAT.
+- `dw.DimProduct` is SCD Type 2 for price/cost/category attributes, Type 1 for cosmetic ones.
+- Conventions: surrogate keys `<Entity>Key INT IDENTITY`, business keys `<Entity>BK`,
+  unknown member `-1`, explicitly named constraints (`PK_`, `FK_`, `UX_`, `IX_`, `CK_`, `DF_`).
