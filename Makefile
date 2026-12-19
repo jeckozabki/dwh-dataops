@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -59,3 +59,10 @@ db-check: ## Print sample database health summary for dev and UAT
 
 db-connect: ## Verify Python (mssql-python) connectivity to both instances
 	@uv run python scripts/check_connection.py
+
+# --- Source model (M2) ---
+source-stub: ## Regenerate the AdventureWorksSource stub project from the live dev database
+	uv run python scripts/gen_source_stub.py
+
+check-source-stub: ## Drift check: stub vs restored AdventureWorks2022 (read-only DeployReport)
+	@./scripts/check-source-stub.sh
