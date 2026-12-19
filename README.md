@@ -8,7 +8,8 @@ See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for the full requirements.
 
 ## Status
 
-Work in progress. Done: M0 (toolchain pins), M1 (SQL Server dev/UAT containers + AdventureWorks restore).
+Work in progress. Done: M0 (toolchain pins), M1 (SQL Server dev/UAT containers + AdventureWorks restore),
+M2 (source mapping + AdventureWorksSource stub), M3 (DwhDemo SQL project skeleton + dev publish).
 
 ## Prerequisites
 
@@ -30,6 +31,7 @@ make check-tools # print versions of the pinned toolchain
 make up          # start SQL Server dev (127.0.0.1,14330) and UAT (127.0.0.1,14331)
 make samples     # download, verify and restore AdventureWorks (read-only)
 make db-check    # verify sample databases
+make publish-dev # build the DACPAC and publish DwhDemo to dev
 ```
 
 Full instructions: [docs/development-guide.md](docs/development-guide.md).

@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -66,3 +66,16 @@ source-stub: ## Regenerate the AdventureWorksSource stub project from the live d
 
 check-source-stub: ## Drift check: stub vs restored AdventureWorks2022 (read-only DeployReport)
 	@./scripts/check-source-stub.sh
+
+# --- DwhDemo SQL project (M3) ---
+build: ## Build SQL projects -> artifacts/dacpac/DwhDemo.dacpac (warnings are errors)
+	@./scripts/build.sh
+
+publish-dev: build ## Build and publish DwhDemo to the dev instance (report + script first)
+	@./scripts/publish.sh dev
+
+report-dev: build ## DeployReport + script for dev without publishing
+	@./scripts/publish.sh dev --report-only
+
+check-idempotent: ## Fail if the dev database differs from the built dacpac
+	@./scripts/publish.sh dev --assert-no-changes

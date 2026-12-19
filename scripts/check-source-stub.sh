@@ -15,22 +15,18 @@ mkdir -p "$REPORT_DIR"
 log "building stub project"
 dotnet build "$PROJ" -c Release -nologo -v quiet
 
-port="$(grep '^MSSQL_DEV_PORT=' "$ENV_FILE" | cut -d= -f2-)"
-pw="$(grep '^MSSQL_DEV_SA_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
+sqlpackage_target_args dev
 
 log "comparing stub with AdventureWorks2022 on dev (read-only)"
 dotnet sqlpackage /a:DeployReport /q:True /sf:"$DACPAC" \
-    /tsn:"127.0.0.1,${port:-14330}" /tdn:AdventureWorks2022 /tu:sa /tp:"$pw" /ttsc:True /op:"$REPORT" \
+    "${TARGET_ARGS[@]}" /tdn:AdventureWorks2022 /op:"$REPORT" \
     /p:DropObjectsNotInSource=False /p:DropIndexesNotInSource=False \
     /p:DropConstraintsNotInSource=False /p:DropDmlTriggersNotInSource=False \
     /p:DropExtendedPropertiesNotInSource=False /p:DropPermissionsNotInSource=False \
     /p:DropRoleMembersNotInSource=False /p:DropStatisticsNotInSource=False \
     /p:ScriptDatabaseOptions=False >/dev/null
 
-if grep -q '<Operation ' "$REPORT"; then
-    printf 'ERROR: stub drift detected; operations in %s:\n' "${REPORT#"$REPO_ROOT"/}" >&2
-    grep -o '<Operation Name="[^"]*">\(<Item Value="[^"]*"[^>]*>\)*' "$REPORT" \
-        | sed -E 's/<Operation Name="([^"]*)">/  \1: /; s/<Item Value="([^"]*)"[^>]*>/\1 /g' >&2
-    exit 1
+if ! report_operations "$REPORT" >&2; then
+    die "stub drift detected; see ${REPORT#"$REPO_ROOT"/}"
 fi
 log "OK: stub matches AdventureWorks2022 (report: ${REPORT#"$REPO_ROOT"/})"

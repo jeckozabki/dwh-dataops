@@ -37,5 +37,8 @@ implement in small increments → run build/tests → fix → review `git diff` 
 - CI uses deterministic AdventureWorks-shaped fixtures (stub source project + seed data);
   full AdventureWorks2022 is used locally and in UAT.
 - `dw.DimProduct` is SCD Type 2 for price/cost/category attributes, Type 1 for cosmetic ones.
+- Publishing must be idempotent (`scripts/publish.sh dev --assert-no-changes` after a publish).
+  Write CHECK constraints in the form SQL Server stores them: `IN ('a','b')` must be written as
+  `[c] = 'b' OR [c] = 'a'` (reversed), or every publish drops/re-creates the constraint.
 - Conventions: surrogate keys `<Entity>Key INT IDENTITY`, business keys `<Entity>BK`,
   unknown member `-1`, explicitly named constraints (`PK_`, `FK_`, `UX_`, `IX_`, `CK_`, `DF_`).

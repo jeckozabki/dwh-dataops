@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DwhDemo: project-owned SQL Server 2022 warehouse database.
+  Folder layout: Schemas/ Security/ Tables/<schema>/ Views/<schema>/
+                 StoredProcedures/<schema>/ Functions/<schema>/
+  Source data is read cross-database through the SQLCMD variable $(SourceDatabase),
+  resolved at build time against the AdventureWorksSource reference project.
+-->
+<Project Sdk="Microsoft.Build.Sql">
+  <PropertyGroup>
+    <Name>DwhDemo</Name>
+    <DSP>Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider</DSP>
+    <ModelCollation>1033, CI</ModelCollation>
+    <DefaultCollation>SQL_Latin1_General_CP1_CI_AS</DefaultCollation>
+    <!-- Every T-SQL warning fails the build; accepted warnings must be suppressed per file
+         with a documented justification, never globally. -->
+    <TreatTSqlWarningsAsErrors>True</TreatTSqlWarningsAsErrors>
+    <DacVersion>0.1.0</DacVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../AdventureWorksSource/AdventureWorksSource.sqlproj">
+      <DatabaseSqlCmdVariable>SourceDatabase</DatabaseSqlCmdVariable>
+      <SuppressMissingDependenciesErrors>False</SuppressMissingDependenciesErrors>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <SqlCmdVariable Include="SourceDatabase">
+      <DefaultValue>AdventureWorks2022</DefaultValue>
+    </SqlCmdVariable>
+  </ItemGroup>
+</Project>

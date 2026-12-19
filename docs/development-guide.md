@@ -91,6 +91,39 @@ scripts/sql.sh uat < some-script.sql
 
 The helper runs `sqlcmd` inside the container. The SA password is read from the container's environment, so it never appears in your shell history or the process list.
 
+## 6. Build and publish the DwhDemo database
+
+```bash
+make build             # dotnet build -> artifacts/dacpac/DwhDemo.dacpac (+ SHA256SUMS)
+make report-dev        # DeployReport.xml + Deploy.sql in artifacts/dev/, nothing published
+make publish-dev       # report, script, then publish to DwhDemo on dev
+make check-idempotent  # fails if dev differs from the dacpac (expect "no operations")
+```
+
+**Project layout (`src/sql/DwhDemo`, SDK-style `Microsoft.Build.Sql`, target SQL Server 2022):**
+
+| Folder | Contents |
+|---|---|
+| `Schemas/` | `stg`, `dw`, `etl`, `dq`, `deploy` |
+| `Security/` | roles `etl_executor` and `dw_reader`, plus schema-level grants. Logins and users are per environment and are not in the project |
+| `Tables/<schema>/` | `etl.Batch`, `etl.BatchStep`, `dq.CheckResult`, `deploy.DeploymentHistory` (warehouse tables follow in M4) |
+| `Functions/<schema>/` | `dq.fnSourceInternetSales`, which gives source-side totals for reconciliation |
+| `Views/`, `StoredProcedures/` | added in M4 |
+
+**Build rules:**
+- `TreatTSqlWarningsAsErrors` is on. An accepted warning must be suppressed in its own file, with a justification.
+- Cross-database source access uses `[$(SourceDatabase)].Schema.Table`. The build resolves it against the `AdventureWorksSource` project, so a misspelt source column fails the build (SQL71561).
+- The SQLCMD variable `SourceDatabase` defaults to `AdventureWorks2022` and is set per environment in `deploy/profiles/<env>.publish.xml`.
+
+**Dev publish profile (`deploy/profiles/dev.publish.xml`):**
+- `BlockOnPossibleDataLoss=True`.
+- `DropObjectsNotInSource=True`, except users, logins and role membership.
+- `ScriptDatabaseOptions=False`: database options are managed per environment.
+
+UAT is never published with `publish.sh`. It goes through the controlled deployment in `scripts/deploy.sh` (M7).
+
+**Idempotency:** publishing the same dacpac twice must report no operations. Write CHECK constraints the way SQL Server stores them. For example, `[Status] IN ('A','B')` must be written as `[Status] = 'B' OR [Status] = 'A'`. Otherwise every publish drops and re-creates the constraint.
+
 ## Troubleshooting
 
 - **Python or other host clients can't connect to `localhost`.** On this host `localhost` resolves to IPv6 `::1` first, but the ports are published on `127.0.0.1` only. Use `127.0.0.1,14330` as the server address, not `localhost`.

@@ -32,3 +32,27 @@ sql_exec() {
         'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" exec /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b -I "$@"' \
         sqlcmd "$@"
 }
+
+# Populate the TARGET_ARGS array with SqlPackage target connection arguments for an environment.
+# NOTE: SqlPackage only accepts the password as an argument, so it is briefly visible in the
+# local process list. Acceptable for the local containers; CI/UAT handling is in M7/M8.
+sqlpackage_target_args() {
+    local env="$1" upper port pw
+    container_for "$env" >/dev/null
+    upper="$(tr '[:lower:]' '[:upper:]' <<<"$env")"
+    port="$(grep "^MSSQL_${upper}_PORT=" "$ENV_FILE" | cut -d= -f2-)"
+    pw="$(grep "^MSSQL_${upper}_SA_PASSWORD=" "$ENV_FILE" | cut -d= -f2-)"
+    [[ -n "$port" && -n "$pw" ]] || die "missing MSSQL_${upper}_PORT/PASSWORD in docker/.env"
+    TARGET_ARGS=(/tsn:"127.0.0.1,$port" /tu:sa /tp:"$pw" /ttsc:True)
+}
+
+# Print the operations contained in a SqlPackage DeployReport XML; return 1 if there are any.
+report_operations() {
+    local report="$1"
+    if grep -q '<Operation ' "$report"; then
+        grep -o '<Operation Name="[^"]*">\(<Item Value="[^"]*"[^>]*>\)*' "$report" \
+            | sed -E 's/<Operation Name="([^"]*)">/  \1: /; s/<Item Value="([^"]*)"[^>]*>/\1 /g'
+        return 1
+    fi
+    echo "  (no operations)"
+}
