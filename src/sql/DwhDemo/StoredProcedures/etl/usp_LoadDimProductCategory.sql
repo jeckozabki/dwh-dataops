@@ -21,7 +21,8 @@ BEGIN
         FROM [dw].[DimProductCategory] AS d
         INNER JOIN [stg].[ProductCategory] AS s
             ON s.[ProductCategoryID] = d.[ProductCategoryBK]
-        WHERE EXISTS (SELECT s.[Name] EXCEPT SELECT d.[ProductCategoryName]);
+        -- Null-safe change detection; sqlfluff cannot resolve correlated references inside EXCEPT.
+        WHERE EXISTS (SELECT s.[Name] EXCEPT SELECT d.[ProductCategoryName]); -- noqa: RF01
         SET @Updated = @@ROWCOUNT;
 
         INSERT INTO [dw].[DimProductCategory] ([ProductCategoryBK], [ProductCategoryName], [SourceModifiedDate], [InsertedBatchId])

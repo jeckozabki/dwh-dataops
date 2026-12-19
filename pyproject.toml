@@ -41,7 +41,8 @@ src = ["src/python", "tests"]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]
+# Tests: asserts; dummy passwords; SQL built only from fixed test constants (never user input).
+"tests/**" = ["S101", "S105", "S106", "S608"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -51,7 +52,7 @@ packages = ["dwh_etl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src/python"]
+pythonpath = ["src/python", "tests"]
 markers = [
   "integration: requires a running SQL Server with DwhDemo deployed",
   "dq: data-quality tests against a loaded DwhDemo",

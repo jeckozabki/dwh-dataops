@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl-sql test-sql etl etl-status
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -24,6 +24,10 @@ lint-py: ## Run ruff and mypy
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run mypy
+	MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
+
+lint-sql: ## Lint SQL with sqlfluff (T-SQL; rules and documented exclusions in .sqlfluff)
+	uv run sqlfluff lint
 
 test-unit: ## Run Python unit tests with coverage (fails under 85%)
 	uv run pytest tests/unit --cov=dwh_etl --cov-report=term-missing --cov-fail-under=85
@@ -80,14 +84,9 @@ report-dev: build ## DeployReport + script for dev without publishing
 check-idempotent: ## Fail if the dev database differs from the built dacpac
 	@./scripts/publish.sh dev --assert-no-changes
 
-# --- ETL (M4) ---
+# --- ETL (M4/M5) ---
 FROM ?= 2013-01-01
 TO   ?= 2013-12-31
-etl-sql: ## Interim SQL-only ETL batch on dev: make etl-sql FROM=2013-01-01 TO=2013-12-31
-	@./scripts/run-etl-sql.sh dev $(FROM) $(TO)
-
-test-sql: ## Run T-SQL tests (SCD2, DQ negative, failure recovery) against dev
-	@./scripts/run-sql-tests.sh dev
 
 # --- Python ETL runner (M5) ---
 etl: ## Run an ETL batch on dev with the Python runner: make etl FROM=2013-01-01 TO=2013-12-31
@@ -95,3 +94,12 @@ etl: ## Run an ETL batch on dev with the Python runner: make etl FROM=2013-01-01
 
 etl-status: ## Show recent ETL batches on dev
 	@./scripts/etl.sh dev status
+
+# --- Automated tests (M6) ---
+test: lint-py lint-sql test-unit test-db ## Everything: lint, unit tests, DB suites on a fresh test container
+
+test-db: ## Integration, DQ and smoke tests on a disposable SQL Server with fixtures (KEEP=1 keeps it)
+	@./scripts/test.sh
+
+test-env-down: ## Remove the disposable test SQL Server (after KEEP=1)
+	$(COMPOSE) --profile test rm --stop --force --volumes sqlserver-test

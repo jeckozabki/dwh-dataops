@@ -159,14 +159,7 @@ etl.usp_EndBatch @BatchId, 'Succeeded' | 'Failed'
 - **Reruns are safe.** Rerunning a window produces identical results: dimensions report 0 changes and facts are replaced one-for-one. A failed batch is recovered simply by running the window again.
 - **A batch stuck as `Running`** (for example after a crashed runner) blocks new batches with error 50002. Release it with `EXEC etl.usp_EndBatch @BatchId = <id>, @Status = 'Failed', @ErrorMessage = N'...'`.
 
-**Running the ETL.** The supported orchestrator is the Python runner (section 8). For direct verification of the procedures:
-
-```bash
-make etl-sql FROM=2013-01-01 TO=2013-12-31   # one SQL-only batch on dev
-make test-sql                                # SCD2, DQ negative and failure-recovery tests (dev)
-```
-
-The SQL tests run in rolled-back transactions, except `failure_recovery.sql`. That test checks a step's own rollback, so it leaves one `Failed` batch in the history.
+**Running the ETL.** The orchestrator is the Python runner (section 8). The procedures' behaviour (SCD2, data-quality negatives, failure recovery, guards) is covered by the automated tests in section 9.
 
 **Reference results on dev (full AdventureWorks2022):**
 
@@ -221,7 +214,54 @@ make lint-py     # ruff check, ruff format --check, mypy --strict
 make test-unit   # pytest with coverage, fails under 85%
 ```
 
-Unit tests use a fake `Warehouse` and a fake driver connection, so no database is needed. Live behaviour is covered by the integration tests (M6).
+Unit tests use a fake `Warehouse` and a fake driver connection, so no database is needed. Live behaviour is covered by the database test suites (section 9).
+
+## 9. Automated tests
+
+```bash
+make test          # everything: lint-py, lint-sql, unit tests, then the database suites
+make test-db       # database suites only (KEEP=1 keeps the test container for iterating)
+make test-env-down # remove a kept test container
+make lint-sql      # sqlfluff only
+```
+
+`make test-db` (`scripts/test.sh`) never touches dev or UAT. It runs these steps:
+1. Starts **`dwh-sqlserver-test`** on `127.0.0.1:14332`. This is a compose profile `test` with no volumes. Its password `MSSQL_TEST_SA_PASSWORD` is added to `docker/.env` automatically.
+2. Builds the dacpacs.
+3. Runs `scripts/deploy-test-dbs.sh`. It drops and redeploys **AwFixture** (the source stub, seeded with `tests/fixtures/source_seed.sql`) and **DwhDemo** (profile `deploy/profiles/ci.publish.xml`, `SourceDatabase=AwFixture`).
+4. Runs pytest in order: `tests/integration`, `tests/dq`, then one normal ETL load, then `tests/smoke`.
+5. Writes JUnit reports to `reports/` and removes the container.
+
+The deploy script connects only through `DWH_SQL_*`, so CI (M8) runs exactly the same steps against its service container.
+
+| Suite | Marker | What it proves |
+|---|---|---|
+| `tests/unit` | — | Runner logic with fakes. Coverage gate is 85%. |
+| `tests/integration` | `integration` | Totals per window and category equal `tests/fixtures/expected_totals.json`. Window boundaries and offline orders are handled. Batch and step logging works. A rerun gives an identical warehouse. SCD2 creates exactly one new version, resolved point in time, and SCD1 updates in place. A failed step rolls back and a rerun recovers. Errors 50001–50005 are raised. CLI exit codes 0/1/2/3 are correct. |
+| `tests/dq` | `dq` | Each of the 11 checks fails on its own injected defect, and only the expected checks fail. A clean baseline passes. Indexes, FKs and nullability are intact after the rollbacks. |
+| `tests/smoke` | `smoke` | Read-only, environment-agnostic checks: schemas, procedures, roles and unknown members exist; the source is reachable; no batch is stuck Running; `dwh-etl dq` passes for the last loaded window (or `SMOKE_FROM`/`SMOKE_TO`). Reused after UAT deployments (M7). |
+
+**Fixtures.** See `tests/fixtures/README.md`, which lists what every row exercises. The expected totals were worked out by hand and cross-checked against `dq.fnSourceInternetSales`. Never regenerate them from the ETL's output.
+
+**Safety.**
+- The integration and DQ suites, and `deploy-test-dbs.sh`, refuse to run against any server that hosts AdventureWorks or has UAT deployment history (`tests/support/fixture_db.py`). Pointed at dev, they stop without changing anything.
+- Without `DWH_*` settings the database tests are skipped. With `DWH_REQUIRE_DB=1`, which `scripts/test.sh` and CI set, they fail instead, so a green run always means the tests ran.
+
+**Smoke tests on dev (full AdventureWorks):**
+
+```bash
+(source scripts/lib.sh && export_dwh_env dev && uv run pytest tests/smoke)
+```
+
+**Patterns for database tests.**
+- DQ negatives inject their defect and run the checks inside one transaction, which is then rolled back. DDL (disabling an index, NOCHECK on an FK, dropping NOT NULL) is transactional in SQL Server.
+- ETL procedures use `XACT_ABORT ON`, so anything that *raises* (guards, step failures) must run on autocommit connections, outside an outer transaction. Clean up with `clean_db`, which reseeds the source and empties the warehouse.
+
+**SQL lint (`.sqlfluff`).**
+- T-SQL dialect with a 140-character line limit.
+- Rules excluded to fit the aligned SSDT layout are listed with their reasons in the file.
+- Line-level `-- noqa` is used only for documented false positives: correlated references inside `EXISTS (… EXCEPT …)`, and the column order of `etl.vBatchSummary`.
+- The generated `AdventureWorksSource` project is ignored.
 
 ## Troubleshooting
 

@@ -41,7 +41,13 @@ implement in small increments → run build/tests → fix → review `git diff` 
   Write CHECK constraints in the form SQL Server stores them: `IN ('a','b')` must be written as
   `[c] = 'b' OR [c] = 'a'` (reversed), or every publish drops/re-creates the constraint.
 - ETL procedures use `SET XACT_ABORT ON`: an error inside them dooms any caller transaction, so
-  error-path tests cannot run inside an outer BEGIN TRAN/ROLLBACK (see tests/sql/*.sql patterns).
-  Use table variables, not temp tables, to keep test results across a ROLLBACK.
+  error-path tests cannot run inside an outer transaction. In pytest: defects that do *not* raise
+  are injected and rolled back on a non-autocommit connection (tests/dq); anything that raises runs
+  on autocommit connections with the `clean_db` fixture (tests/integration).
+- Tests: `make test` (lint, unit, then DB suites on the disposable `sqlserver-test` container with
+  AwFixture fixtures). Expected totals in tests/fixtures/expected_totals.json are hand-computed;
+  never regenerate them from ETL output. DB test helpers refuse servers hosting AdventureWorks.
+- SQL lint: `make lint-sql` (sqlfluff, `.sqlfluff`). Do not add rule exclusions or `noqa`
+  without a written reason.
 - Conventions: surrogate keys `<Entity>Key INT IDENTITY`, business keys `<Entity>BK`,
   unknown member `-1`, explicitly named constraints (`PK_`, `FK_`, `UX_`, `IX_`, `CK_`, `DF_`).

@@ -32,7 +32,8 @@ CREATE TABLE [dw].[DimProduct]
     [InsertedAtUtc]          DATETIME2 (3) NOT NULL CONSTRAINT [DF_DimProduct_InsertedAtUtc] DEFAULT (SYSUTCDATETIME()),
     [UpdatedAtUtc]           DATETIME2 (3) NULL,
     CONSTRAINT [PK_DimProduct] PRIMARY KEY CLUSTERED ([ProductKey] ASC),
-    CONSTRAINT [FK_DimProduct_DimProductCategory] FOREIGN KEY ([ProductCategoryKey]) REFERENCES [dw].[DimProductCategory] ([ProductCategoryKey]),
+    CONSTRAINT [FK_DimProduct_DimProductCategory] FOREIGN KEY ([ProductCategoryKey])
+        REFERENCES [dw].[DimProductCategory] ([ProductCategoryKey]),
     CONSTRAINT [FK_DimProduct_InsertedBatch] FOREIGN KEY ([InsertedBatchId]) REFERENCES [etl].[Batch] ([BatchId]),
     CONSTRAINT [FK_DimProduct_UpdatedBatch] FOREIGN KEY ([UpdatedBatchId]) REFERENCES [etl].[Batch] ([BatchId]),
     CONSTRAINT [CK_DimProduct_ValidRange] CHECK ([ValidTo] >= [ValidFrom]),

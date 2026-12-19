@@ -5,7 +5,6 @@ from typing import Any
 import mssql_python
 import pytest
 
-from dwh_etl import db
 from dwh_etl.config import Settings
 from dwh_etl.db import ConnectionFailedError, SqlError, SqlServerWarehouse, translate_error
 
@@ -176,7 +175,7 @@ def test_connect_uses_settings(monkeypatch: pytest.MonkeyPatch, env: dict[str, s
         seen.update(cs=cs, autocommit=autocommit, timeout=timeout)
         return FakeConnection()
 
-    monkeypatch.setattr(db.mssql_python, "connect", fake_connect)
+    monkeypatch.setattr(mssql_python, "connect", fake_connect)
     SqlServerWarehouse.connect(Settings.from_env(env))
     assert (
         seen["autocommit"] is True
@@ -191,7 +190,7 @@ def test_connect_failure_hides_password(
     def fake_connect(cs: str, autocommit: bool, timeout: int) -> FakeConnection:
         raise DriverError("[SQL Server]Login failed for user 'etl_user'.", 18456)
 
-    monkeypatch.setattr(db.mssql_python, "connect", fake_connect)
+    monkeypatch.setattr(mssql_python, "connect", fake_connect)
     with pytest.raises(ConnectionFailedError) as info:
         SqlServerWarehouse.connect(Settings.from_env(env))
     assert info.value.number == 18456 and "Login failed" in str(info.value)

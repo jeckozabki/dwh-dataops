@@ -16,7 +16,8 @@ BEGIN
     IF EXISTS (SELECT 1 FROM [etl].[Batch] WHERE [Status] = 'Running')
     BEGIN
         DECLARE @Running INT = (SELECT TOP (1) [BatchId] FROM [etl].[Batch] WHERE [Status] = 'Running');
-        DECLARE @Msg NVARCHAR (400) = CONCAT(N'Batch ', @Running, N' is still Running. Wait for it, or mark it failed with etl.usp_EndBatch @Status = ''Failed''.');
+        DECLARE @Msg NVARCHAR (400) = CONCAT(N'Batch ', @Running,
+            N' is still Running. Wait for it, or mark it failed with etl.usp_EndBatch @Status = ''Failed''.');
         THROW 50002, @Msg, 1;
     END;
 

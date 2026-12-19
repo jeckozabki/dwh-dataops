@@ -38,7 +38,8 @@ BEGIN
         FROM (SELECT [ProductBK] FROM [dw].[DimProduct] WHERE [IsCurrent] = 1 GROUP BY [ProductBK] HAVING COUNT(*) > 1) AS x;
 
         INSERT INTO @r ([CheckName], [Severity], [FailedRowCount], [Details])
-        SELECT 'overlapping_scd2_versions', 'Error', COUNT(*), N'DimProduct versions whose validity overlaps another version of the same product'
+        SELECT 'overlapping_scd2_versions', 'Error', COUNT(*),
+               N'DimProduct versions whose validity overlaps another version of the same product'
         FROM [dw].[DimProduct] AS a
         WHERE EXISTS (SELECT 1 FROM [dw].[DimProduct] AS b
                       WHERE b.[ProductBK] = a.[ProductBK] AND b.[ProductKey] <> a.[ProductKey]

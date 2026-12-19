@@ -43,8 +43,8 @@ BEGIN
         );
 
         INSERT INTO #src
-        SELECT p.[ProductID], p.[ProductNumber], p.[Name], p.[Color], p.[StandardCost], p.[ListPrice],
-               p.[ProductLine], p.[Class], p.[Style], p.[ProductSubcategoryID], sc.[Name],
+        SELECT p.[ProductID], p.[ProductNumber], p.[Name] AS [ProductName], p.[Color], p.[StandardCost], p.[ListPrice],
+               p.[ProductLine], p.[Class], p.[Style], p.[ProductSubcategoryID], sc.[Name] AS [ProductSubcategoryName],
                COALESCE(c.[ProductCategoryKey], -1),
                CAST(p.[SellStartDate] AS DATE), CAST(p.[SellEndDate] AS DATE), CAST(p.[DiscontinuedDate] AS DATE),
                p.[ModifiedDate]
@@ -73,6 +73,8 @@ BEGIN
         FROM [dw].[DimProduct] AS d
         INNER JOIN #src AS s
             ON s.[ProductBK] = d.[ProductBK]
+        -- Null-safe change detection; sqlfluff cannot resolve correlated references inside EXCEPT.
+        -- noqa: disable=RF01
         WHERE EXISTS (
             SELECT s.[ProductNumber], s.[ProductName], s.[Color], s.[ProductLine], s.[Class], s.[Style],
                    s.[SellStartDate], s.[SellEndDate], s.[DiscontinuedDate]
@@ -80,6 +82,7 @@ BEGIN
             SELECT d.[ProductNumber], d.[ProductName], d.[Color], d.[ProductLine], d.[Class], d.[Style],
                    d.[SellStartDate], d.[SellEndDate], d.[DiscontinuedDate]
         );
+        -- noqa: enable=RF01
         SET @Updated += @@ROWCOUNT;
 
         -- 1b. SCD1 at subcategory level: a renamed subcategory is renamed on every version that references it.
@@ -90,7 +93,8 @@ BEGIN
         FROM [dw].[DimProduct] AS d
         INNER JOIN [stg].[ProductSubcategory] AS sc
             ON sc.[ProductSubcategoryID] = d.[ProductSubcategoryBK]
-        WHERE EXISTS (SELECT sc.[Name] EXCEPT SELECT d.[ProductSubcategoryName]);
+        -- Correlated null-safe comparison (see the RF01 note above).
+        WHERE EXISTS (SELECT sc.[Name] EXCEPT SELECT d.[ProductSubcategoryName]); -- noqa: RF01
         SET @Updated += @@ROWCOUNT;
 
         -- 2. SCD2: find current versions whose historised attributes changed.

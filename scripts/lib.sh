@@ -17,7 +17,8 @@ container_for() {
     case "${1:-}" in
         dev) echo "dwh-sqlserver-dev" ;;
         uat) echo "dwh-sqlserver-uat" ;;
-        *)   die "unknown environment '${1:-}' (expected: dev|uat)" ;;
+        test) echo "dwh-sqlserver-test" ;;
+        *)   die "unknown environment '${1:-}' (expected: dev|uat|test)" ;;
     esac
 }
 
@@ -44,6 +45,24 @@ sqlpackage_target_args() {
     pw="$(grep "^MSSQL_${upper}_SA_PASSWORD=" "$ENV_FILE" | cut -d= -f2-)"
     [[ -n "$port" && -n "$pw" ]] || die "missing MSSQL_${upper}_PORT/PASSWORD in docker/.env"
     TARGET_ARGS=(/tsn:"127.0.0.1,$port" /tu:sa /tp:"$pw" /ttsc:True)
+}
+
+# Read one key from docker/.env.
+env_value() { grep "^$1=" "$ENV_FILE" | cut -d= -f2- || true; }
+
+# Export the DWH_* variables the Python runner and tests read, for a local container.
+# The runner itself never reads docker/.env; only these local wrappers do.
+export_dwh_env() {
+    local env="$1" upper
+    container_for "$env" >/dev/null
+    upper="$(tr '[:lower:]' '[:upper:]' <<<"$env")"
+    export DWH_SQL_HOST=127.0.0.1
+    DWH_SQL_PORT="$(env_value "MSSQL_${upper}_PORT")"
+    DWH_SQL_PASSWORD="$(env_value "MSSQL_${upper}_SA_PASSWORD")"
+    [[ -n "$DWH_SQL_PORT" && -n "$DWH_SQL_PASSWORD" ]] \
+        || die "missing MSSQL_${upper}_PORT/SA_PASSWORD in docker/.env (run scripts/init-env.sh)"
+    export DWH_SQL_PORT DWH_SQL_PASSWORD
+    export DWH_SQL_USER=sa DWH_DATABASE=DwhDemo DWH_TRUST_SERVER_CERT=true
 }
 
 # Print the operations contained in a SqlPackage DeployReport XML; return 1 if there are any.

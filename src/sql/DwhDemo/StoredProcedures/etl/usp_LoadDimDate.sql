@@ -34,14 +34,17 @@ BEGIN
             CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS d ([v])
             CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS e ([v])
         ),
+
         [dates] AS (
             SELECT DATEADD(DAY, [i], @From) AS [d] FROM [n]
         ),
+
         [cal] AS (
             -- 1900-01-01 was a Monday, so this is ISO day of week regardless of SET DATEFIRST.
             SELECT [d], (DATEDIFF(DAY, '19000101', [d]) % 7) + 1 AS [dow]
             FROM [dates]
         )
+
         INSERT INTO [dw].[DimDate]
             ([DateKey], [Date], [Year], [Quarter], [Month], [MonthName], [DayOfMonth], [DayOfWeek], [DayName], [IsWeekend])
         SELECT CAST(CONVERT(CHAR (8), c.[d], 112) AS INT),

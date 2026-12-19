@@ -75,6 +75,23 @@ services:
         bind:
           create_host_path: false
 
+  # Ephemeral instance for automated tests (make test): opt-in profile, no volumes, so
+  # `docker compose rm -sfv` leaves nothing behind. Mirrors the CI service container.
+  sqlserver-test:
+    <<: *mssql
+    profiles: [test]
+    container_name: dwh-sqlserver-test
+    hostname: sqlserver-test
+    restart: "no"
+    mem_limit: 2g
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      # Not ":?": an older docker/.env without this key must not break `make up`.
+      MSSQL_SA_PASSWORD: ${MSSQL_TEST_SA_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${MSSQL_TEST_PORT:-14332}:1433"
+
 networks:
   # Pre-created by scripts/up.sh; the local GitLab runner (M9) attaches to it to reach UAT.
   dwh-uat:

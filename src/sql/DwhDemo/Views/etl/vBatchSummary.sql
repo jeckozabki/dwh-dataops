@@ -1,7 +1,8 @@
 -- One row per batch with step totals, for monitoring and the runner's status command.
 CREATE VIEW [etl].[vBatchSummary]
 AS
-SELECT
+-- ST06 suppressed: the column order is the view's public contract (used by dwh-etl status).
+SELECT -- noqa: ST06
     b.[BatchId],
     b.[WindowFrom],
     b.[WindowTo],
