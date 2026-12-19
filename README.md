@@ -10,7 +10,8 @@ See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for the full requirements.
 
 Work in progress. Done: M0 (toolchain pins), M1 (SQL Server dev/UAT containers + AdventureWorks restore),
 M2 (source mapping + AdventureWorksSource stub), M3 (DwhDemo SQL project skeleton + dev publish),
-M4 (warehouse model, T-SQL ETL with batch logging and SCD2, data-quality checks).
+M4 (warehouse model, T-SQL ETL with batch logging and SCD2, data-quality checks),
+M5 (Python ETL runner `dwh-etl` with exit codes and unit tests).
 
 ## Prerequisites
 
@@ -33,7 +34,8 @@ make up          # start SQL Server dev (127.0.0.1,14330) and UAT (127.0.0.1,143
 make samples     # download, verify and restore AdventureWorks (read-only)
 make db-check    # verify sample databases
 make publish-dev # build the DACPAC and publish DwhDemo to dev
-make etl-sql     # run one SQL-only ETL batch on dev (FROM=/TO= dates)
+make etl         # run an ETL batch on dev with the Python runner (FROM=/TO= dates)
+make etl-status  # recent batches
 make test-sql    # T-SQL tests: SCD2, data-quality negatives, failure recovery
 ```
 

@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl-sql test-sql
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl-sql test-sql etl etl-status
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -25,8 +25,8 @@ lint-py: ## Run ruff and mypy
 	uv run ruff format --check .
 	uv run mypy
 
-test-unit: ## Run Python unit tests
-	uv run pytest tests/unit
+test-unit: ## Run Python unit tests with coverage (fails under 85%)
+	uv run pytest tests/unit --cov=dwh_etl --cov-report=term-missing --cov-fail-under=85
 
 # --- Local SQL Server environments (M1) ---
 COMPOSE := docker compose -f docker/compose.yaml --env-file docker/.env
@@ -88,3 +88,10 @@ etl-sql: ## Interim SQL-only ETL batch on dev: make etl-sql FROM=2013-01-01 TO=2
 
 test-sql: ## Run T-SQL tests (SCD2, DQ negative, failure recovery) against dev
 	@./scripts/run-sql-tests.sh dev
+
+# --- Python ETL runner (M5) ---
+etl: ## Run an ETL batch on dev with the Python runner: make etl FROM=2013-01-01 TO=2013-12-31
+	@./scripts/etl.sh dev run --from $(FROM) --to $(TO)
+
+etl-status: ## Show recent ETL batches on dev
+	@./scripts/etl.sh dev status

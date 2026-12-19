@@ -159,7 +159,7 @@ etl.usp_EndBatch @BatchId, 'Succeeded' | 'Failed'
 - **Reruns are safe.** Rerunning a window produces identical results: dimensions report 0 changes and facts are replaced one-for-one. A failed batch is recovered simply by running the window again.
 - **A batch stuck as `Running`** (for example after a crashed runner) blocks new batches with error 50002. Release it with `EXEC etl.usp_EndBatch @BatchId = <id>, @Status = 'Failed', @ErrorMessage = N'...'`.
 
-**Running the ETL.** The supported orchestrator is the Python runner (M5). For direct verification of the procedures:
+**Running the ETL.** The supported orchestrator is the Python runner (section 8). For direct verification of the procedures:
 
 ```bash
 make etl-sql FROM=2013-01-01 TO=2013-12-31   # one SQL-only batch on dev
@@ -177,6 +177,51 @@ The SQL tests run in rolled-back transactions, except `failure_recovery.sql`. Th
 | 2013 | 28,959 | 10,732,127.33 |
 | 2014 | 27,495 | 8,372,829.73 |
 | **all** | **60,398** (27,659 orders) | **29,358,677.2207**, equal to AdventureWorksDW2022, including per category |
+
+## 8. Python ETL runner (`dwh-etl`)
+
+The supported orchestrator. It runs the T-SQL steps of section 7 in order, captures every step's result, and returns a meaningful exit code.
+
+```bash
+make etl FROM=2013-01-01 TO=2013-12-31          # dev, via scripts/etl.sh
+make etl-status                                  # recent batches
+scripts/etl.sh dev run --from 2014-01-01 --to 2014-12-31 --json
+scripts/etl.sh dev dq  --from 2013-01-01 --to 2013-12-31   # checks only (smoke test)
+uv run dwh-etl --help                            # any environment: configure DWH_* variables
+```
+
+| Command | Does |
+|---|---|
+| `run --from D --to D [--effective-date D] [--json]` | full batch: load steps, then data-quality checks |
+| `dq --from D --to D [--json]` | data-quality checks only, in their own batch |
+| `status [--limit N] [--json]` | most recent batches from `etl.vBatchSummary` |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | batch succeeded, all checks passed |
+| 1 | a step failed, or the batch could not start (for example, another batch is Running) |
+| 2 | data-quality failure: one or more `Error` checks failed, and the batch is marked Failed |
+| 3 | configuration, usage or connection error. Usage errors deliberately use 3, not argparse's default 2 |
+
+**Configuration (environment variables only; no credentials in code or files):**
+- `DWH_SQL_HOST`, `DWH_SQL_PORT`, `DWH_SQL_USER`, `DWH_SQL_PASSWORD`, `DWH_DATABASE`, `DWH_ENCRYPT`, `DWH_TRUST_SERVER_CERT`, `DWH_LOGIN_TIMEOUT`. See `.env.example` and `dwh_etl/config.py`.
+- `scripts/etl.sh <dev|uat>` sets them from `docker/.env` for the local containers.
+- The password is never logged or printed. Settings show as `user@host,port/database`.
+
+**Code layout (`src/python/dwh_etl`):**
+- `config.py`: settings.
+- `db.py`: the `Warehouse` protocol and the mssql-python implementation. Only allow-listed procedures can be executed, and all values are bound parameters.
+- `pipeline.py`: step order and outcome rules. A batch is never left `Running`: any failure, including unexpected exceptions and Ctrl-C, marks it `Failed`.
+- `cli.py`: the command line.
+
+**Quality gates:**
+
+```bash
+make lint-py     # ruff check, ruff format --check, mypy --strict
+make test-unit   # pytest with coverage, fails under 85%
+```
+
+Unit tests use a fake `Warehouse` and a fake driver connection, so no database is needed. Live behaviour is covered by the integration tests (M6).
 
 ## Troubleshooting
 
