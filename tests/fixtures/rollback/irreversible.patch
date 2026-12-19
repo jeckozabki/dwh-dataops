@@ -1,15 +1,3 @@
-diff -ruN -x bin -x obj a/DwhDemo/DwhDemo.sqlproj b/DwhDemo/DwhDemo.sqlproj
---- a/DwhDemo/DwhDemo.sqlproj
-+++ b/DwhDemo/DwhDemo.sqlproj
-@@ -15,7 +15,7 @@
-     <!-- Every T-SQL warning fails the build; accepted warnings must be suppressed per file
-          with a documented justification, never globally. -->
-     <TreatTSqlWarningsAsErrors>True</TreatTSqlWarningsAsErrors>
--    <DacVersion>0.2.0</DacVersion>
-+    <DacVersion>0.2.2</DacVersion>
-   </PropertyGroup>
- 
-   <ItemGroup>
 diff -ruN -x bin -x obj a/DwhDemo/Tables/dw/DimProduct.sql b/DwhDemo/Tables/dw/DimProduct.sql
 --- a/DwhDemo/Tables/dw/DimProduct.sql
 +++ b/DwhDemo/Tables/dw/DimProduct.sql

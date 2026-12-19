@@ -92,6 +92,21 @@ services:
     ports:
       - "127.0.0.1:${MSSQL_TEST_PORT:-14332}:1433"
 
+  # Local GitLab runner for the manual UAT jobs (M9). Opt-in profile "runner"; managed by
+  # scripts/runner.sh. Docker executor: jobs run in the pinned CI image, attached to the dwh-uat
+  # network (to reach sqlserver-uat) with the UAT deployment archive volume at /deployments.
+  # The Docker socket mount gives the runner root-equivalent access to this host's Docker: it is
+  # locked to this project, takes protected branches only and only jobs tagged uat-local.
+  gitlab-runner:
+    image: gitlab/gitlab-runner:alpine-v19.6.1@sha256:36b7195e25d9d80838dcb1f78e672d57f882fc5054d5ca148c903ec6f3bb9691
+    container_name: dwh-gitlab-runner
+    profiles: [runner]
+    restart: unless-stopped
+    volumes:
+      - runner-config:/etc/gitlab-runner
+      - uat-deployments:/deployments
+      - /var/run/docker.sock:/var/run/docker.sock
+
 networks:
   # Pre-created by scripts/up.sh; the local GitLab runner (M9) attaches to it to reach UAT.
   dwh-uat:
@@ -102,3 +117,10 @@ volumes:
   mssql-dev-backup:
   mssql-uat-data:
   mssql-uat-backup:
+  # Runner configuration, including its authentication token (never in the repository).
+  runner-config:
+    name: dwh-runner-config
+  # UAT deployment archive (dacpacs, reports, rollback scripts): rollbacks need it. Fixed name,
+  # because the runner mounts it into job containers by name.
+  uat-deployments:
+    name: dwh-uat-deployments

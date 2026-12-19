@@ -51,6 +51,10 @@ implement in small increments → run build/tests → fix → review `git diff` 
   `scripts/deploy.sh` blocks irreversible changes (exit 4) and refuses drift; `scripts/rollback.sh`
   needs `--confirm` plus the typed database name. Keep schema changes reversible
   (expand/migrate/contract); never edit an archived rollback script (its SHA-256 is recorded).
+- UAT ops: manual `deploy-uat` / `etl-uat` / `rollback-uat` jobs on the local runner (container,
+  docker executor, tag `uat-local`, protected refs only). Logins `dwh_deployer` / `dwh_etl`, never
+  SA. Archive in volume `dwh-uat-deployments`. Never print the runner token (`gitlab-runner list`
+  shows it). Running a UAT job needs explicit approval, like any UAT deployment.
 - CI: `.gitlab-ci.yml` (MRs, develop/main, `vX.Y.Z` tags). The integration job runs
   `scripts/run-db-suites.sh`, the same script as `make test`. Keep the two in step; images are pinned by digest.
 - SQL lint: `make lint-sql` (sqlfluff, `.sqlfluff`). Do not add rule exclusions or `noqa`

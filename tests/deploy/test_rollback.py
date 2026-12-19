@@ -28,6 +28,7 @@ pytestmark = pytest.mark.deploy
 REPO = Path(__file__).resolve().parents[2]
 BASE_DACPAC = REPO / "artifacts" / "dacpac" / "DwhDemo.dacpac"
 DB = "DwhDemoDeployTest"
+CANDIDATE_VERSIONS = {"reversible": "99.0.1", "irreversible": "99.0.2"}
 BASELINE_DB = "DwhDemoBaselineTest"
 
 
@@ -49,6 +50,7 @@ def candidates(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
                 "scripts/build-candidate.sh",
                 f"tests/fixtures/rollback/{kind}.patch",
                 str(out / kind),
+                CANDIDATE_VERSIONS[kind],
             ],
             dict(os.environ),
         )
@@ -76,6 +78,19 @@ def db(test_instance: Settings) -> Db:
     return Db(test_instance, DB)
 
 
+@pytest.fixture(scope="module")
+def base_version() -> str:
+    """DacVersion of the project as built (artifacts/dacpac), read from the dacpac itself."""
+    info = _run(
+        ["uv", "run", "python", "scripts/deploytool.py", "dacinfo", str(BASE_DACPAC)],
+        dict(os.environ),
+    )
+    assert info.returncode == 0, info.stderr
+    version: str = json.loads(info.stdout)["version"]
+    assert version
+    return version
+
+
 def _deploy(env: dict[str, str], *extra: str) -> subprocess.CompletedProcess[str]:
     return _run(["scripts/deploy.sh", "test", *extra], env)
 
@@ -94,7 +109,7 @@ def _history(db: Db) -> list[tuple[Any, ...]]:
     )
 
 
-def test_01_baseline_deployment(env: dict[str, str], db: Db) -> None:
+def test_01_baseline_deployment(env: dict[str, str], db: Db, base_version: str) -> None:
     result = _deploy(env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "baseline deployment" in result.stdout
@@ -110,7 +125,7 @@ def test_01_baseline_deployment(env: dict[str, str], db: Db) -> None:
     ):
         assert (archive / name).exists(), name
     assert "DROP DATABASE" in (archive / "rollback.sql").read_text()
-    assert _history(db) == [("deploy", "Succeeded", True, "0.2.0", None, True)]
+    assert _history(db) == [("deploy", "Succeeded", True, base_version, None, True)]
     # Load data, as an environment would have before the next deployment.
     load = _run(["uv", "run", "dwh-etl", "run", "--from", "2024-01-01", "--to", "2024-02-29"], env)
     assert load.returncode == 0, load.stderr
@@ -134,7 +149,7 @@ def test_03_irreversible_change_is_blocked(
 
 
 def test_04_reversible_deploy_and_rollback(
-    env: dict[str, str], db: Db, candidates: dict[str, Path]
+    env: dict[str, str], db: Db, candidates: dict[str, Path], base_version: str
 ) -> None:
     before = snapshot(db)
     batches_before = db.scalar("SELECT COUNT(*) FROM etl.Batch WHERE Status = 'Succeeded'")
@@ -142,7 +157,8 @@ def test_04_reversible_deploy_and_rollback(
     result = _deploy(env, "--dacpac", str(candidates["reversible"]))
     assert result.returncode == 0, result.stdout + result.stderr
     m = _latest_manifest(env)
-    assert (m["version"], m["previous_version"], m["reversible"]) == ("0.2.1", "0.2.0", True)
+    cand = CANDIDATE_VERSIONS["reversible"]
+    assert (m["version"], m["previous_version"], m["reversible"]) == (cand, base_version, True)
     assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Size')") is not None
     assert db.scalar("SELECT OBJECT_ID('dw.vProductSize', 'V')") is not None
     assert "(candidate)" in db.scalar("SELECT OBJECT_DEFINITION(OBJECT_ID('etl.usp_EndBatch'))")
@@ -158,16 +174,16 @@ def test_04_reversible_deploy_and_rollback(
         ["scripts/rollback.sh", "test", m["ref"], "--confirm"], {**env, "CONFIRM_DATABASE": DB}
     )
     assert rolled.returncode == 0, rolled.stdout + rolled.stderr
-    assert "target equals version 0.2.0" in rolled.stdout
+    assert f"target equals version {base_version}" in rolled.stdout
     assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Size')") is None
     assert db.scalar("SELECT OBJECT_ID('dw.vProductSize', 'V')") is None
     assert "(candidate)" not in db.scalar("SELECT OBJECT_DEFINITION(OBJECT_ID('etl.usp_EndBatch'))")
     assert snapshot(db) == before, "data loaded before the deployment must survive the rollback"
     assert db.scalar("SELECT COUNT(*) FROM etl.Batch WHERE Status = 'Succeeded'") >= batches_before
     assert [h[:5] for h in _history(db)] == [
-        ("deploy", "Succeeded", True, "0.2.0", None),
-        ("deploy", "Succeeded", True, "0.2.1", "0.2.0"),
-        ("rollback", "Succeeded", True, "0.2.0", "0.2.1"),
+        ("deploy", "Succeeded", True, base_version, None),
+        ("deploy", "Succeeded", True, cand, base_version),
+        ("rollback", "Succeeded", True, base_version, cand),
     ]
     again = _run(
         ["scripts/rollback.sh", "test", m["ref"], "--confirm"], {**env, "CONFIRM_DATABASE": DB}
@@ -176,12 +192,12 @@ def test_04_reversible_deploy_and_rollback(
 
 
 def test_05_redeploy_after_rollback(
-    env: dict[str, str], db: Db, candidates: dict[str, Path]
+    env: dict[str, str], db: Db, candidates: dict[str, Path], base_version: str
 ) -> None:
     """After a rollback the environment is at the previous version and can be deployed again."""
     result = _deploy(env, "--dacpac", str(candidates["reversible"]))
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _latest_manifest(env)["previous_version"] == "0.2.0"
+    assert _latest_manifest(env)["previous_version"] == base_version
 
 
 def test_06_drift_is_refused(env: dict[str, str], db: Db) -> None:

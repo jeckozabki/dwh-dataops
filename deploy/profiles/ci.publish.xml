@@ -12,6 +12,10 @@
     <!-- Test databases mirror the project exactly, except environment-managed principals. -->
     <DropObjectsNotInSource>True</DropObjectsNotInSource>
     <DoNotDropObjectTypes>Users;Logins;RoleMembership</DoNotDropObjectTypes>
+    <!-- Database users map to environment-specific logins (scripts/sql-logins.sh), not to the
+         project. SqlPackage 170.5 ignores the object-type lists in this profile (seen in M9), so
+         scripts/lib.sh also passes /p:ExcludeObjectTypes=Users;Logins on the command line. -->
+    <ExcludeObjectTypes>Users;Logins</ExcludeObjectTypes>
     <!-- Database options (recovery model etc.) are managed per environment, not by the dacpac. -->
     <ScriptDatabaseOptions>False</ScriptDatabaseOptions>
     <IncludeTransactionalScripts>True</IncludeTransactionalScripts>

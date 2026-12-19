@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat rollback-uat deploy-history
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat rollback-uat deploy-history uat-logins runner-up runner-register runner-status runner-down uat-archive
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -106,11 +106,30 @@ test-env-down: ## Remove the disposable test SQL Server (after KEEP=1)
 	$(COMPOSE) --profile test rm --stop --force --volumes sqlserver-test
 
 # --- Deployment with rollback scripts (M7) ---
-deploy-uat: build ## Deploy DwhDemo to UAT: verify, report, classify, rollback script, publish, smoke, record
+deploy-uat: build ## Break-glass: deploy to UAT from the host (normally the deploy-uat pipeline job)
 	@./scripts/deploy.sh uat $(DEPLOY_ARGS)
 
-rollback-uat: ## Apply a UAT deployment's rollback script (human-approved): make rollback-uat REF=<ref>
+rollback-uat: ## Break-glass: apply a UAT rollback script from the host (normally the rollback-uat job): REF=<ref>
 	@./scripts/rollback.sh uat $(REF) --confirm
 
 deploy-history: ## Show the UAT deployment history
 	@./scripts/sql.sh uat "SET NOCOUNT ON; IF DB_ID('DwhDemo') IS NULL SELECT 'DwhDemo not deployed' AS info ELSE SELECT DeploymentId, Action, Status, SchemaApplied AS Applied, DacVersion, PreviousDacVersion AS Prev, Reversible AS Rev, CompletedAtUtc, DeploymentRef FROM DwhDemo.deploy.DeploymentHistory ORDER BY DeploymentId"
+
+# --- Local GitLab runner + UAT logins (M9) ---
+uat-logins: ## Create/update the dedicated UAT logins dwh_deployer and dwh_etl (idempotent)
+	@./scripts/sql-logins.sh uat
+
+runner-up: ## Start the local GitLab runner container (UAT jobs)
+	@./scripts/runner.sh up
+
+runner-register: ## Register the runner with GitLab (project-locked, protected refs, tag uat-local)
+	@./scripts/runner.sh register
+
+runner-status: ## Show the runner's container, configuration and GitLab status
+	@./scripts/runner.sh status
+
+runner-down: ## Stop the runner container (registration is kept)
+	@./scripts/runner.sh down
+
+uat-archive: ## List the UAT deployment archive, or export one: make uat-archive REF=<ref>
+	@./scripts/runner.sh archive $(REF)
