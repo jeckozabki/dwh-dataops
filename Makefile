@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -27,3 +27,35 @@ lint-py: ## Run ruff and mypy
 
 test-unit: ## Run Python unit tests
 	uv run pytest tests/unit
+
+# --- Local SQL Server environments (M1) ---
+COMPOSE := docker compose -f docker/compose.yaml --env-file docker/.env
+
+env: ## Create docker/.env with generated passwords (never overwrites)
+	@./scripts/init-env.sh
+
+up: ## Start dev + UAT SQL Server containers and wait until healthy
+	@./scripts/up.sh
+
+down: ## Stop containers (data volumes are kept)
+	$(COMPOSE) down
+
+restart: ## Restart both SQL Server containers
+	$(COMPOSE) restart sqlserver-dev sqlserver-uat
+
+ps: ## Show container status
+	$(COMPOSE) ps
+
+logs: ## Tail SQL Server logs
+	$(COMPOSE) logs --tail=100 -f sqlserver-dev sqlserver-uat
+
+samples: up ## Download (checksum-verified) and restore AdventureWorks samples
+	@./scripts/restore-samples.sh dev
+	@./scripts/restore-samples.sh uat
+
+db-check: ## Print sample database health summary for dev and UAT
+	@./scripts/check-db.sh dev
+	@./scripts/check-db.sh uat
+
+db-connect: ## Verify Python (mssql-python) connectivity to both instances
+	@uv run python scripts/check_connection.py

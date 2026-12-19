@@ -1,0 +1,99 @@
+# Development Guide
+
+This guide takes a developer from a fresh clone to a working local environment.
+Sections are added as milestones land.
+
+## 1. Prerequisites
+
+| Tool | Version | Check |
+|---|---|---|
+| Docker Engine + Compose v2 | 24+ | `docker compose version` |
+| .NET SDK | 10.0.4xx (pinned in `global.json`) | `dotnet --version` |
+| uv | 0.9+ | `uv --version` |
+| Git | 2.40+ | `git --version` |
+| openssl, curl, sha256sum | any | used by setup scripts |
+
+Nothing else is installed globally:
+- SqlPackage is a .NET local tool (`dotnet-tools.json`).
+- Python 3.13 and all Python packages are managed by uv in `.venv`.
+- No ODBC driver is needed: the `mssql-python` driver ships its own native library.
+
+## 2. Bootstrap the toolchain
+
+```bash
+make bootstrap     # dotnet tool restore + uv sync
+make check-tools   # prints pinned versions
+```
+
+## 3. Start SQL Server (dev + UAT)
+
+```bash
+make up
+```
+
+`make up` does the following:
+1. Creates `docker/.env` with randomly generated SA passwords on first run. The file is gitignored, has mode 600 and is never overwritten. `docker/.env.example` lists the variables.
+2. Creates the `.data/samples/` folder and the `dwh-uat` Docker network. The local GitLab runner uses that network to reach UAT.
+3. Starts both containers and waits until they are healthy (timeout 120 s, `UP_TIMEOUT` to override).
+
+| Instance | Container | Host endpoint | Purpose |
+|---|---|---|---|
+| dev | `dwh-sqlserver-dev` | `127.0.0.1,14330` | development: AdventureWorks2022, AdventureWorksDW2022, DwhDemo |
+| UAT | `dwh-sqlserver-uat` | `127.0.0.1,14331` | user acceptance: AdventureWorks2022, DwhDemo |
+
+- **Image:** `mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04`, pinned and overridable via `MSSQL_IMAGE`.
+- **Ports:** bound to localhost only.
+- **Storage:** data and backups live in named Docker volumes (`dwh_mssql-<env>-data`, `dwh_mssql-<env>-backup`), so they survive `make down`. A one-shot `volume-perms` service makes the backup volumes writable by the `mssql` user (uid 10001).
+
+Other targets:
+- `make ps`, `make logs`, `make restart` and `make down` manage the containers.
+- `make down` keeps the volumes. To wipe everything, use `docker compose -f docker/compose.yaml down -v`. This is destructive: you need to run `make samples` again afterwards.
+
+## 4. Restore the sample databases
+
+```bash
+make samples
+```
+
+`make samples` does the following:
+1. Downloads `AdventureWorks2022.bak` and `AdventureWorksDW2022.bak` from Microsoft's
+   [sql-server-samples releases](https://github.com/Microsoft/sql-server-samples/releases/tag/adventureworks) into `.data/samples/`. The folder is gitignored and backups are never committed.
+2. Verifies each file against the SHA-256 checksums committed in `scripts/samples.sha256`. A mismatch aborts the run.
+3. Restores AW2022 and AWDW2022 on dev, and AW2022 on UAT. The logical file names are read from the backup itself.
+4. Sets the sample databases to **READ_ONLY**. The project must never modify them, and SQL Server now enforces this: writes fail with Msg 3906.
+
+Re-running is safe because existing databases are skipped. `scripts/restore-samples.sh <dev|uat> --force` re-restores, after you type the database name to confirm.
+
+Verify with:
+
+```bash
+make db-check     # row counts, read-only flags, versions
+make db-connect   # Python connectivity via mssql-python
+```
+
+Reference values for AdventureWorks2022, observed 2026-12-19:
+
+| Measure | Value |
+|---|---|
+| `Sales.SalesOrderHeader` rows | 31,465 |
+| online orders (`OnlineOrderFlag = 1`) | 27,659 |
+| `Sales.SalesOrderDetail` rows | 121,317 |
+| `Production.Product` rows | 504 |
+| online order date range | 2011-05-31 → 2014-06-30 |
+| AdventureWorksDW2022 `FactInternetSales` rows | 60,398 |
+
+## 5. Running ad-hoc SQL
+
+```bash
+scripts/sql.sh dev "SELECT name FROM sys.databases"
+scripts/sql.sh uat < some-script.sql
+```
+
+The helper runs `sqlcmd` inside the container. The SA password is read from the container's environment, so it never appears in your shell history or the process list.
+
+## Troubleshooting
+
+- **Python or other host clients can't connect to `localhost`.** On this host `localhost` resolves to IPv6 `::1` first, but the ports are published on `127.0.0.1` only. Use `127.0.0.1,14330` as the server address, not `localhost`.
+- **The container is unhealthy or keeps restarting.** Run `make logs`. Common causes are an SA password that fails the complexity rules (regenerate `docker/.env`) or less than 2 GB of memory available to Docker.
+- **btrfs hosts.** SQL Server officially supports XFS and ext4. On btrfs (tested on kernel 7.3) the 2022 CU28 image starts and restores normally, using Docker named volumes on overlay2. If you see I/O errors, move the Docker data root, or the volumes, to an ext4/XFS filesystem or a `chattr +C` (no copy-on-write) directory.
+- **"no checksum recorded".** `get-samples.sh` refuses unknown files. `--record` is only for first-time setup of a new sample file, after reviewing its source.

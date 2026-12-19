@@ -1,0 +1,87 @@
+# Local SQL Server 2022 environments for the DwhDemo project.
+# Secrets come from docker/.env (gitignored), created by scripts/init-env.sh.
+name: dwh
+
+x-mssql: &mssql
+  image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04}
+  restart: unless-stopped
+  mem_limit: 4g
+  healthcheck:
+    # Password is read from the container's own environment; it never appears in compose output.
+    test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -b -Q 'SELECT 1' >/dev/null"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 30s
+
+services:
+  # One-shot: named volumes are created root-owned; SQL Server runs as uid 10001 (mssql)
+  # and must be able to write backups. Uses the same image, so nothing extra is pulled.
+  volume-perms:
+    image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04}
+    user: root
+    entrypoint: ["chown", "10001:10001", "/backup/dev", "/backup/uat"]
+    volumes:
+      - mssql-dev-backup:/backup/dev
+      - mssql-uat-backup:/backup/uat
+    restart: "no"
+
+  sqlserver-dev:
+    <<: *mssql
+    container_name: dwh-sqlserver-dev
+    depends_on:
+      volume-perms:
+        condition: service_completed_successfully
+    hostname: sqlserver-dev
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_DEV_SA_PASSWORD:?run scripts/init-env.sh}
+    ports:
+      - "127.0.0.1:${MSSQL_DEV_PORT:-14330}:1433"
+    volumes:
+      - mssql-dev-data:/var/opt/mssql
+      - mssql-dev-backup:/var/opt/mssql/backup
+      - type: bind
+        source: ../.data/samples
+        target: /var/opt/mssql/samples
+        read_only: true
+        bind:
+          create_host_path: false
+
+  sqlserver-uat:
+    <<: *mssql
+    container_name: dwh-sqlserver-uat
+    depends_on:
+      volume-perms:
+        condition: service_completed_successfully
+    hostname: sqlserver-uat
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_UAT_SA_PASSWORD:?run scripts/init-env.sh}
+    ports:
+      - "127.0.0.1:${MSSQL_UAT_PORT:-14331}:1433"
+    networks:
+      - default
+      - dwh-uat
+    volumes:
+      - mssql-uat-data:/var/opt/mssql
+      - mssql-uat-backup:/var/opt/mssql/backup
+      - type: bind
+        source: ../.data/samples
+        target: /var/opt/mssql/samples
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  # Pre-created by scripts/up.sh; the local GitLab runner (M9) attaches to it to reach UAT.
+  dwh-uat:
+    external: true
+
+volumes:
+  mssql-dev-data:
+  mssql-dev-backup:
+  mssql-uat-data:
+  mssql-uat-backup:

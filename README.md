@@ -8,7 +8,7 @@ See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for the full requirements.
 
 ## Status
 
-Work in progress — milestone M0 (repository bootstrap and toolchain pins).
+Work in progress. Done: M0 (toolchain pins), M1 (SQL Server dev/UAT containers + AdventureWorks restore).
 
 ## Prerequisites
 
@@ -27,7 +27,12 @@ ruff, mypy and sqlfluff are installed into `.venv` by uv. Nothing is installed g
 ```bash
 make bootstrap   # restore dotnet tools + create the Python venv
 make check-tools # print versions of the pinned toolchain
+make up          # start SQL Server dev (127.0.0.1,14330) and UAT (127.0.0.1,14331)
+make samples     # download, verify and restore AdventureWorks (read-only)
+make db-check    # verify sample databases
 ```
+
+Full instructions: [docs/development-guide.md](docs/development-guide.md).
 
 Further targets (containers, sample databases, build, ETL, tests, deployment) are added
 milestone by milestone; run `make help` for the current list.
