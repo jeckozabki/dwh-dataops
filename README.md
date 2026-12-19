@@ -12,7 +12,8 @@ Work in progress. Done: M0 (toolchain pins), M1 (SQL Server dev/UAT containers +
 M2 (source mapping + AdventureWorksSource stub), M3 (DwhDemo SQL project skeleton + dev publish),
 M4 (warehouse model, T-SQL ETL with batch logging and SCD2, data-quality checks),
 M5 (Python ETL runner `dwh-etl` with exit codes and unit tests),
-M6 (deterministic fixtures, pytest integration/DQ/smoke suites, sqlfluff).
+M6 (deterministic fixtures, pytest integration/DQ/smoke suites, sqlfluff),
+M7 (UAT deployment with generated, tested rollback scripts).
 
 ## Prerequisites
 
@@ -37,7 +38,8 @@ make db-check    # verify sample databases
 make publish-dev # build the DACPAC and publish DwhDemo to dev
 make etl         # run an ETL batch on dev with the Python runner (FROM=/TO= dates)
 make etl-status  # recent batches
-make test        # lint + unit tests + integration/DQ/smoke tests on a disposable SQL Server
+make test        # lint + unit tests + integration/DQ/smoke/deploy tests on a disposable SQL Server
+make deploy-uat  # deploy to UAT with a generated rollback script (see docs/deployment-runbook.md)
 ```
 
 Full instructions: [docs/development-guide.md](docs/development-guide.md).

@@ -8,8 +8,8 @@ Personal learning project: SQL Server 2022 DWH DataOps demonstrator. Requirement
   Docker SQL Server instances of this project and public AdventureWorks sample data.
 - Never commit passwords, tokens, `.env` files, database backups (`*.bak`), or personal data.
 - Never push, merge, tag, or deploy without explicit approval from the user in the current conversation.
-- Never run destructive database operations (restore, drop, publish with data loss) without
-  explicit human approval.
+- Never run destructive database operations (drop, publish with data loss, applying a rollback
+  script, UAT deployments) without explicit human approval.
 - Never modify the AdventureWorks / AdventureWorksDW sample databases.
 - Never claim tests or builds passed unless they were executed in this session; report output.
 - Never suppress SQL build errors or delete objects just to make a build pass.
@@ -47,6 +47,10 @@ implement in small increments → run build/tests → fix → review `git diff` 
 - Tests: `make test` (lint, unit, then DB suites on the disposable `sqlserver-test` container with
   AwFixture fixtures). Expected totals in tests/fixtures/expected_totals.json are hand-computed;
   never regenerate them from ETL output. DB test helpers refuse servers hosting AdventureWorks.
+- Recovery = per-deployment rollback scripts, not backups (brief §10, docs/deployment-runbook.md).
+  `scripts/deploy.sh` blocks irreversible changes (exit 4) and refuses drift; `scripts/rollback.sh`
+  needs `--confirm` plus the typed database name. Keep schema changes reversible
+  (expand/migrate/contract); never edit an archived rollback script (its SHA-256 is recorded).
 - SQL lint: `make lint-sql` (sqlfluff, `.sqlfluff`). Do not add rule exclusions or `noqa`
   without a written reason.
 - Conventions: surrogate keys `<Entity>Key INT IDENTITY`, business keys `<Entity>BK`,

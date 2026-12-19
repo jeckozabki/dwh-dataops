@@ -57,5 +57,6 @@ markers = [
   "integration: requires a running SQL Server with DwhDemo deployed",
   "dq: data-quality tests against a loaded DwhDemo",
   "smoke: post-deployment smoke tests",
+  "deploy: deployment and rollback scripts against a disposable test instance",
 ]
 addopts = "-ra --strict-markers"

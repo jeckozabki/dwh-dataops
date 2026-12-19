@@ -103,6 +103,22 @@ def drop_test_databases(settings: Settings) -> None:
             )
 
 
+# Extra databases the deployment tests may create and drop on a test instance.
+SCRATCH_DATABASES = ("DwhDemoDeployTest", "DwhDemoBaselineTest")
+
+
+def drop_scratch_database(settings: Settings, name: str) -> None:
+    if name not in SCRATCH_DATABASES:
+        raise ValueError(f"{name} is not a scratch test database")
+    assert_test_instance(settings)
+    with cursor(settings) as cur:
+        cur.execute(
+            f"IF DB_ID(N'{name}') IS NOT NULL BEGIN "
+            f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
+            f"DROP DATABASE [{name}]; END"
+        )
+
+
 def seed_source(settings: Settings) -> None:
     assert_test_instance(settings)
     run_script(settings, FIXTURE_SOURCE_DB, SEED_FILE.read_text(encoding="utf-8"))

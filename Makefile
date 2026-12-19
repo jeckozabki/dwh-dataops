@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat rollback-uat deploy-history
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -25,6 +25,7 @@ lint-py: ## Run ruff and mypy
 	uv run ruff format --check .
 	uv run mypy
 	MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
+	MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py
 
 lint-sql: ## Lint SQL with sqlfluff (T-SQL; rules and documented exclusions in .sqlfluff)
 	uv run sqlfluff lint
@@ -103,3 +104,13 @@ test-db: ## Integration, DQ and smoke tests on a disposable SQL Server with fixt
 
 test-env-down: ## Remove the disposable test SQL Server (after KEEP=1)
 	$(COMPOSE) --profile test rm --stop --force --volumes sqlserver-test
+
+# --- Deployment with rollback scripts (M7) ---
+deploy-uat: build ## Deploy DwhDemo to UAT: verify, report, classify, rollback script, publish, smoke, record
+	@./scripts/deploy.sh uat $(DEPLOY_ARGS)
+
+rollback-uat: ## Apply a UAT deployment's rollback script (human-approved): make rollback-uat REF=<ref>
+	@./scripts/rollback.sh uat $(REF) --confirm
+
+deploy-history: ## Show the UAT deployment history
+	@./scripts/sql.sh uat "SET NOCOUNT ON; IF DB_ID('DwhDemo') IS NULL SELECT 'DwhDemo not deployed' AS info ELSE SELECT DeploymentId, Action, Status, SchemaApplied AS Applied, DacVersion, PreviousDacVersion AS Prev, Reversible AS Rev, CompletedAtUtc, DeploymentRef FROM DwhDemo.deploy.DeploymentHistory ORDER BY DeploymentId"

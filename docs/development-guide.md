@@ -239,6 +239,7 @@ The deploy script connects only through `DWH_SQL_*`, so CI (M8) runs exactly the
 | `tests/unit` | — | Runner logic with fakes. Coverage gate is 85%. |
 | `tests/integration` | `integration` | Totals per window and category equal `tests/fixtures/expected_totals.json`. Window boundaries and offline orders are handled. Batch and step logging works. A rerun gives an identical warehouse. SCD2 creates exactly one new version, resolved point in time, and SCD1 updates in place. A failed step rolls back and a rerun recovers. Errors 50001–50005 are raised. CLI exit codes 0/1/2/3 are correct. |
 | `tests/dq` | `dq` | Each of the 11 checks fails on its own injected defect, and only the expected checks fail. A clean baseline passes. Indexes, FKs and nullability are intact after the rollbacks. |
+| `tests/deploy` | `deploy` | `deploy.sh` and `rollback.sh` round trips on scratch databases: baseline, reversible deploy then rollback with data preserved, an irreversible change blocked, drift refused, confirmation required. |
 | `tests/smoke` | `smoke` | Read-only, environment-agnostic checks: schemas, procedures, roles and unknown members exist; the source is reachable; no batch is stuck Running; `dwh-etl dq` passes for the last loaded window (or `SMOKE_FROM`/`SMOKE_TO`). Reused after UAT deployments (M7). |
 
 **Fixtures.** See `tests/fixtures/README.md`, which lists what every row exercises. The expected totals were worked out by hand and cross-checked against `dq.fnSourceInternetSales`. Never regenerate them from the ETL's output.
@@ -262,6 +263,13 @@ The deploy script connects only through `DWH_SQL_*`, so CI (M8) runs exactly the
 - Rules excluded to fit the aligned SSDT layout are listed with their reasons in the file.
 - Line-level `-- noqa` is used only for documented false positives: correlated references inside `EXISTS (… EXCEPT …)`, and the column order of `etl.vBatchSummary`.
 - The generated `AdventureWorksSource` project is ignored.
+
+## 10. Deployment and rollback (UAT)
+
+See [deployment-runbook.md](deployment-runbook.md). In short:
+- `make deploy-uat` verifies the target, checks for drift, generates and classifies the deployment, generates the **rollback script**, publishes, verifies, runs the smoke tests and records the deployment.
+- `make rollback-uat REF=<ref>` applies a deployment's rollback script, after confirmation.
+- Irreversible changes are blocked unless explicitly approved.
 
 ## Troubleshooting
 

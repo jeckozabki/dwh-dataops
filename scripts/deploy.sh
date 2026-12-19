@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# Controlled deployment of DwhDemo.dacpac with a generated rollback script (brief §10).
+#
+#   scripts/deploy.sh <uat|test> [--dacpac FILE] [--allow-irreversible] [--adopt]
+#
+# Steps: verify target -> find the current version (archived dacpac of the last applied
+# deployment) and check for drift -> deploy report + forward script -> classify reversible /
+# irreversible (irreversible is blocked, exit 4, unless --allow-irreversible) -> generate the
+# rollback script (previous version <- new version) -> publish -> verify target == dacpac ->
+# smoke tests -> record deploy.DeploymentHistory + archive.
+#
+# Never rolls back automatically: on failure it prints the rollback command for a human.
+# First deployment into a missing database is a baseline (its rollback drops the database).
+# --adopt registers an existing, history-less database that already equals the dacpac.
+# Archive: ${DEPLOY_ARCHIVE_DIR:-.data/deployments}/<env>/<ref>/
+source "$(dirname "$0")/lib.sh"
+
+env="${1:-}"; shift || true
+dacpac="$REPO_ROOT/artifacts/dacpac/DwhDemo.dacpac"; allow_irreversible=0; adopt=0
+while (( $# )); do
+    case "$1" in
+        --dacpac) dacpac="$(realpath "$2")"; shift 2 ;;
+        --allow-irreversible) allow_irreversible=1; shift ;;
+        --adopt) adopt=1; shift ;;
+        *) die "unknown option: $1" ;;
+    esac
+done
+profile="$(deploy_profile "$env")"
+[[ -f "$dacpac" ]] || die "dacpac not found: $dacpac (run 'make build')"
+[[ -f "$(dirname "$dacpac")/AdventureWorksSource.dacpac" ]] || die "AdventureWorksSource.dacpac must sit next to $dacpac"
+ensure_dwh_env "$env"
+database="$DWH_DATABASE"
+started="$(date -u +%Y-%m-%dT%H:%M:%S.000)"
+commit="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)"
+dirty=""; git -C "$REPO_ROOT" diff --quiet HEAD 2>/dev/null || dirty="-dirty"
+ref="$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:8}${dirty}"
+root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$env"
+dir="$root/$ref"
+mkdir -p "$dir/previous"
+
+# 1. Target verification -------------------------------------------------------------------
+server="$(dtool server-name)"
+[[ "$server" == "$(expected_server "$env")" ]] \
+    || die "[$env] target reports server '$server', expected '$(expected_server "$env")'; refusing"
+log "[$env] target verified: server $server, database $database"
+
+# 2. Current version and drift -------------------------------------------------------------
+dtool state "$env" > "$dir/state-before.json"
+new_info="$(dtool dacinfo "$dacpac")"; echo "$new_info" > "$dir/dacinfo.json"
+new_version="$(jget "$dir/dacinfo.json" version)"; new_sha="$(jget "$dir/dacinfo.json" sha256)"
+cp "$dacpac" "$(dirname "$dacpac")/AdventureWorksSource.dacpac" "$dir/"
+db_exists="$(jget "$dir/state-before.json" database_exists)"
+has_history="$(jget "$dir/state-before.json" history)"
+
+manifest() {  # write deployment.json from the variables collected so far
+    python3 - "$dir/deployment.json" <<PY
+import json, sys
+json.dump({k: v for k, v in {
+    "environment": "$env", "action": "$action", "ref": "$ref", "database": "$database",
+    "version": "$new_version", "sha256": "$new_sha",
+    "previous_version": "${prev_version:-}" or None, "previous_sha256": "${prev_sha:-}" or None,
+    "deploy_report_sha256": "${report_sha:-}" or None,
+    "rollback_script_sha256": "${rollback_sha:-}" or None,
+    "reversible": {"1": True, "0": False}.get("${reversible:-}"),
+    "baseline": "${baseline:-0}" == "1",
+    "commit_sha": "$commit" or None, "pipeline_id": "${CI_PIPELINE_ID:-}" or None,
+    "archive": "$dir", "status": "$status", "schema_applied": "${schema_applied:-0}" == "1",
+    "started_at_utc": "$started", "notes": """${notes:-}""" or None,
+}.items()}, open(sys.argv[1], "w"), indent=2)
+PY
+}
+
+if (( adopt )); then
+    [[ "$db_exists" == "true" && "$has_history" == "false" ]] \
+        || die "[$env] --adopt needs an existing database without deployment history"
+    action=adopt
+    assert_target_matches "$dacpac" "$profile" "$dir/adopt-check.xml" \
+        || die "[$env] database differs from the dacpac; cannot adopt it as version $new_version"
+    status=Succeeded; schema_applied=1; notes="existing database adopted as version $new_version"
+    manifest; id="$(dtool record "$dir/deployment.json")"
+    log "[$env] adopted $database as version $new_version (history id $id, ref $ref)"
+    exit 0
+fi
+
+action=deploy
+if [[ "$db_exists" != "true" ]]; then
+    baseline=1
+    log "[$env] $database does not exist: baseline deployment (its rollback drops the database)"
+elif [[ "$has_history" != "true" ]]; then
+    die "[$env] $database exists without deployment history; verify it, then register it with --adopt"
+else
+    prev_dir="$(jget "$dir/state-before.json" archive)"
+    prev_version="$(jget "$dir/state-before.json" version)"; prev_sha="$(jget "$dir/state-before.json" sha256)"
+    [[ -f "$prev_dir/DwhDemo.dacpac" ]] || die "[$env] archived dacpac of the current version not found in $prev_dir"
+    [[ "$(sha256sum "$prev_dir/DwhDemo.dacpac" | cut -d' ' -f1)" == "$prev_sha" ]] \
+        || die "[$env] archived dacpac in $prev_dir does not match the recorded SHA-256"
+    cp "$prev_dir/DwhDemo.dacpac" "$prev_dir/AdventureWorksSource.dacpac" "$dir/previous/"
+    log "[$env] current version $prev_version (ref $(jget "$dir/state-before.json" ref)); checking for drift"
+    if ! assert_target_matches "$dir/previous/DwhDemo.dacpac" "$profile" "$dir/drift-check.xml"; then
+        report_operations "$dir/drift-check.xml" || true
+        die "[$env] drift: the database no longer equals version $prev_version; a rollback script would not be exact. Investigate before deploying."
+    fi
+    if [[ "$prev_sha" == "$new_sha" ]]; then
+        log "[$env] version $new_version (same dacpac) is already deployed; nothing to do"
+        touch "$dir/NOTHING_TO_DEPLOY"; exit 0
+    fi
+fi
+
+# 3. Forward report, script and classification -------------------------------------------
+log "[$env] deploy report and forward script for version $new_version"
+dotnet sqlpackage /a:DeployReport /q:True /sf:"$dacpac" /pr:"$profile" "${DWH_TARGET[@]}" /op:"$dir/deploy-report.xml" >/dev/null
+dotnet sqlpackage /a:Script /q:True /sf:"$dacpac" /pr:"$profile" "${DWH_TARGET[@]}" /op:"$dir/deploy.sql" >/dev/null
+report_sha="$(sha256sum "$dir/deploy-report.xml" | cut -d' ' -f1)"
+report_operations "$dir/deploy-report.xml" | sed 's/^/    /' || true
+dtool classify "$dir/deploy-report.xml" > "$dir/classification.json"
+if [[ "$(jget "$dir/classification.json" irreversible)" == "true" ]]; then
+    reversible=0
+    log "[$env] IRREVERSIBLE change (data loss the rollback cannot undo):"
+    python3 -c 'import json,sys; [print("    -", r) for r in json.load(open(sys.argv[1]))["reasons"]]' "$dir/classification.json"
+    if (( ! allow_irreversible )); then
+        touch "$dir/BLOCKED"
+        log "[$env] blocked. Prefer expand/migrate/contract; or re-run with --allow-irreversible after human approval."
+        exit 4
+    fi
+    log "[$env] --allow-irreversible given: proceeding with explicit approval"
+else
+    reversible=1
+    log "[$env] classification: reversible"
+fi
+
+# 4. Rollback script ------------------------------------------------------------------------
+if [[ "${baseline:-0}" == "1" ]]; then
+    cat > "$dir/rollback.sql" <<SQL
+/* Rollback of baseline deployment $ref ($database $new_version on $env).
+   The database did not exist before this deployment: rolling back drops it, including all data. */
+:on error exit
+:setvar DatabaseName "$database"
+USE [master];
+GO
+IF DB_ID(N'\$(DatabaseName)') IS NOT NULL
+BEGIN
+    ALTER DATABASE [\$(DatabaseName)] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [\$(DatabaseName)];
+END;
+GO
+SQL
+    echo '["the whole database (baseline deployment)"]' > "$dir/rollback-discards.json"
+else
+    log "[$env] generating rollback script ($new_version -> $prev_version)"
+    rb_args=(/sf:"$dir/previous/DwhDemo.dacpac" /tf:"$dir/DwhDemo.dacpac" /tdn:"$database" /pr:"$profile"
+             /p:BlockOnPossibleDataLoss=False)
+    dotnet sqlpackage /a:Script /q:True "${rb_args[@]}" /op:"$dir/rollback.body.sql" >/dev/null
+    dotnet sqlpackage /a:DeployReport /q:True "${rb_args[@]}" /op:"$dir/rollback-report.xml" >/dev/null
+    dtool discards "$dir/rollback-report.xml" > "$dir/rollback-discards.json"
+    data_undo="$REPO_ROOT/deploy/rollback/$new_version.sql"
+    {
+        printf '/* Rollback of deployment %s: %s %s -> %s on %s.\n' "$ref" "$database" "$new_version" "$prev_version" "$env"
+        printf '   Generated by scripts/deploy.sh (sqlpackage Script, previous dacpac vs deployed dacpac).\n'
+        printf '   Apply only with scripts/rollback.sh, which checks the target still equals %s. */\n' "$new_version"
+        sed $'1s/^\xEF\xBB\xBF//' "$dir/rollback.body.sql"   # drop the BOM: it is no longer at the file start
+        if [[ -f "$data_undo" ]]; then
+            printf '\nGO\n/* Data undo for %s (deploy/rollback/%s.sql) */\n' "$new_version" "$new_version"
+            cat "$data_undo"
+        fi
+    } > "$dir/rollback.sql"
+    rm -f -- "$dir/rollback.body.sql"
+fi
+rollback_sha="$(sha256sum "$dir/rollback.sql" | cut -d' ' -f1)"
+log "[$env] rollback would discard: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("; ".join(d) if d else "nothing")' "$dir/rollback-discards.json")"
+
+# 5. Publish ---------------------------------------------------------------------------------
+log "[$env] publishing $new_version"
+publish_args=(/a:Publish /q:True /sf:"$dacpac" /pr:"$profile" "${DWH_TARGET[@]}")
+(( allow_irreversible )) && publish_args+=(/p:BlockOnPossibleDataLoss=False)
+if ! dotnet sqlpackage "${publish_args[@]}" > "$dir/publish.log" 2>&1; then
+    tail -15 "$dir/publish.log"
+    status=Failed; schema_applied=0; notes="publish failed; see publish.log"
+    manifest
+    [[ "${baseline:-0}" == "1" ]] || dtool record "$dir/deployment.json" >/dev/null || true
+    die "[$env] publish failed. SqlPackage runs the deployment in a transaction where possible; check the target with: scripts/deploy.sh $env (drift check) before retrying."
+fi
+
+# 6. Verify the target equals the dacpac (makes the rollback script exact) -------------------
+if ! assert_target_matches "$dacpac" "$profile" "$dir/verify.xml"; then
+    status=Failed; schema_applied=0; notes="published, but the target differs from the dacpac"
+    manifest; dtool record "$dir/deployment.json" >/dev/null || true
+    die "[$env] target differs from the dacpac after publishing (see $dir/verify.xml)"
+fi
+schema_applied=1
+
+# 7. Smoke tests -------------------------------------------------------------------------------
+log "[$env] smoke tests"
+if (cd "$REPO_ROOT" && uv run pytest tests/smoke -q --junitxml="$dir/smoke-junit.xml") > "$dir/smoke.log" 2>&1; then
+    status=Succeeded; notes="${baseline:+baseline deployment; }smoke tests passed"
+else
+    status=Failed; notes="published; smoke tests failed (see smoke.log)"
+fi
+tail -1 "$dir/smoke.log" | sed 's/^/    /'
+
+# 8. Record -----------------------------------------------------------------------------------
+manifest
+id="$(dtool record "$dir/deployment.json")"
+log "[$env] recorded deployment $id (ref $ref), status $status; archive: ${dir#"$REPO_ROOT"/}"
+if [[ "$status" != "Succeeded" ]]; then
+    log "[$env] the deployment is live but failed its smoke tests. Decide: fix forward, or roll back with"
+    log "      scripts/rollback.sh $env $ref --confirm"
+    exit 1
+fi
+log "[$env] done. Rollback (human-approved only): scripts/rollback.sh $env $ref --confirm"

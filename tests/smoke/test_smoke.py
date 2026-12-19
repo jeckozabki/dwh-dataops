@@ -3,7 +3,8 @@
 Run after a deployment (test container, CI, UAT in M7) against whatever DWH_* points to.
 They only read, except the last test, which runs the data-quality checks in their own ETL
 batch (an etl.Batch row plus dq.CheckResult rows, the same as `dwh-etl dq`).
-The window comes from SMOKE_FROM/SMOKE_TO, defaulting to the last successfully loaded batch.
+The window comes from SMOKE_FROM/SMOKE_TO, defaulting to the last successfully loaded batch
+(skipped when nothing has been loaded yet, e.g. right after a first deployment).
 """
 
 import os
@@ -80,7 +81,9 @@ def test_data_quality_on_last_loaded_window(dwh: Db) -> None:
             "AND EXISTS (SELECT 1 FROM etl.BatchStep s WHERE s.BatchId = b.BatchId "
             "AND s.StepName = 'load_fact_internet_sales') ORDER BY BatchId DESC"
         )
-        assert last, "no successfully loaded batch found; run an ETL batch before the smoke tests"
+        if not last:
+            # Valid right after a first deployment: nothing has been loaded yet.
+            pytest.skip("nothing loaded yet; set SMOKE_FROM/SMOKE_TO to force a window")
         window_from, window_to = str(last[0][0]), str(last[0][1])
     result = subprocess.run(  # noqa: S603 - fixed interpreter and arguments
         [sys.executable, "-m", "dwh_etl", "dq", "--from", window_from, "--to", window_to],
