@@ -89,7 +89,9 @@ if [[ "$db_exists" != "true" ]]; then
 elif [[ "$has_history" != "true" ]]; then
     die "[$env] $database exists without deployment history; verify it, then register it with --adopt"
 else
-    prev_dir="$(jget "$dir/state-before.json" archive)"
+    # The archive is found by ref under DEPLOY_ARCHIVE_DIR (not by the recorded absolute path),
+    # so it can move, e.g. from the working copy to the runner's archive volume.
+    prev_dir="$root/$(jget "$dir/state-before.json" ref)"
     prev_version="$(jget "$dir/state-before.json" version)"; prev_sha="$(jget "$dir/state-before.json" sha256)"
     [[ -f "$prev_dir/DwhDemo.dacpac" ]] || die "[$env] archived dacpac of the current version not found in $prev_dir"
     [[ "$(sha256sum "$prev_dir/DwhDemo.dacpac" | cut -d' ' -f1)" == "$prev_sha" ]] \

@@ -18,12 +18,18 @@ How DwhDemo is deployed to UAT, and how a failed deployment is recovered (brief 
 
 ## 2. Deploying to UAT
 
-Only `develop` is deployed to UAT. Until M9 the deployment is run manually; after that it is a manual GitLab job on the local runner.
+Only `develop` is deployed to UAT, through the pipeline:
+
+1. Merge the MR into `develop`. The `develop` pipeline runs lint, unit, build and integration.
+2. In that pipeline, start the manual job **`deploy-uat`**. Starting it is the approval. It runs on the local runner (§8) as the `dwh_deployer` login, and deploys **the dacpac this pipeline built and tested**.
+3. Review the job log and its artifact `uat-deployment/<ref>/`, then load data with the manual job **`etl-uat`** if needed.
 
 ```bash
-make deploy-uat                     # build, then scripts/deploy.sh uat
 make deploy-history                 # what is deployed, and what happened before
+make uat-archive                    # list the archive; make uat-archive REF=<ref> exports one entry
 ```
+
+Only one UAT job runs at a time (`resource_group: uat`). `make deploy-uat` still exists as break-glass for when GitLab is unavailable. It runs on the host as SA and needs the archive exported from the volume (`DEPLOY_ARCHIVE_DIR=<export dir>`). Without it, it refuses because the current version's dacpac is not found.
 
 `scripts/deploy.sh uat` runs these steps and stops at the first failure:
 
@@ -59,11 +65,11 @@ Exit codes: `0` deployed, `1` failed (see the message), `4` blocked as irreversi
 
 ## 4. Applying a rollback (human approval)
 
-```bash
-make rollback-uat REF=<deployment ref>     # same as: scripts/rollback.sh uat <ref> --confirm
-```
+In the `develop` pipeline, run the manual job **`rollback-uat`** and set two job variables:
+- `ROLLBACK_REF`: the deployment's ref, from the `deploy-uat` log or `make deploy-history`.
+- `CONFIRM_DATABASE`: the database name, `DwhDemo`.
 
-The script prints the effect and the list of data it would discard. You then type the database name to confirm. In a manual CI job, set `CONFIRM_DATABASE` instead. The script then:
+Read the deployment's `rollback.sql` and `rollback-discards.json` (job artifacts) before you start it. Break-glass on the host: `make rollback-uat REF=<ref>`, which asks you to type the database name. Either way, `scripts/rollback.sh`:
 1. Refuses unless the deployment is the **current version**. Only the latest deployment can be rolled back. To go back further, roll back one deployment at a time.
 2. Refuses on drift: the target must still equal that deployment's dacpac.
 3. Applies `rollback.sql` (SQLCMD mode, via `scripts/deploytool.py apply`, which stops at the first error).
@@ -91,8 +97,48 @@ Production deployment is not automated (brief §9). A release tag `vX.Y.Z` runs 
 
 | Item | Location |
 |---|---|
-| Archive per deployment | `$DEPLOY_ARCHIVE_DIR/<env>/<ref>/` (default `.data/deployments/`, gitignored). Keep it; rollbacks need it. |
+| Archive per deployment | UAT: docker volume `dwh-uat-deployments`, mounted at `/deployments` in UAT jobs (`make uat-archive`). Elsewhere: `$DEPLOY_ARCHIVE_DIR/<env>/<ref>/` (default `.data/deployments/`, gitignored). Keep it; rollbacks need it. Entries are found by ref, so the archive can move. |
+| UAT job artifacts | `uat-deployment/<ref>/` on each `deploy-uat` / `rollback-uat` job (1 year) |
 | History | `DwhDemo.deploy.DeploymentHistory` (`make deploy-history`) |
 | Profiles | `deploy/profiles/uat.publish.xml`; `ci.publish.xml` for tests |
 | Hand-written data undo | `deploy/rollback/<version>.sql` (optional, appended to the generated rollback script) |
 | Tests | `tests/deploy/test_rollback.py`. The test container covers baseline, reversible deploy then rollback, an irreversible change blocked, drift refused, and the confirmation required for rollbacks. |
+
+## 8. Local runner and UAT logins
+
+**Runner.** The UAT jobs run on a GitLab runner in a container on this machine (`docker/compose.yaml`, profile `runner`, image pinned by digest). It uses the **docker executor**: each job runs in the pinned CI image, attached to the `dwh-uat` network to reach `sqlserver-uat`, with the archive volume mounted at `/deployments`.
+
+| Control | Setting |
+|---|---|
+| Scope | Project runner, `locked` to this project |
+| Which jobs | `access_level = ref_protected` (protected branches only: `develop`, `main`); tag `uat-local`; `run_untagged = false`; `concurrent = 1` |
+| Containers | `privileged = false`; `allowed_images = mcr.microsoft.com/dotnet/sdk:*`; no services allowed; pull policy `if-not-present` only |
+| Secrets | The runner token lives only in the `dwh-runner-config` volume. `scripts/runner.sh` never prints it; don't run `gitlab-runner list`, which does. |
+
+The runner mounts the Docker socket, which is root-equivalent on this host. That is accepted for a personal demo machine, given the controls above: only protected branches (Maintainers) can reach it.
+
+**Logins.** The pipeline never gets SA. `scripts/sql-logins.sh uat` (`make uat-logins`, idempotent) manages two logins:
+
+| Login | Database rights | Server rights | Used by |
+|---|---|---|---|
+| `dwh_deployer` | `db_owner` in DwhDemo | `CONNECT ANY DATABASE`, `SELECT ALL USER SECURABLES` | `deploy-uat`, `rollback-uat` (with smoke tests) |
+| `dwh_etl` | `etl_executor` + `dw_reader` | the same two | `etl-uat` |
+
+- **Server-level grants:** these are needed because the ETL reads AdventureWorks2022, and the Microsoft sample databases are never modified, so no user can be created inside them. Both grants are read-only.
+- **What each login cannot do:** `dwh_etl` cannot create objects, change warehouse tables directly, or write to the source (checked when M9 was built). `dwh_deployer` cannot create databases, so a new baseline deployment needs SA (break-glass).
+- **Passwords:** they live in `docker/.env` (`MSSQL_UAT_DEPLOYER_PASSWORD`, `MSSQL_UAT_ETL_PASSWORD`). `scripts/runner.sh ci-variables` copies them into the CI/CD variables `UAT_DEPLOYER_PASSWORD` and `UAT_ETL_PASSWORD`, which are protected (`develop`/`main` only), masked and hidden.
+- **Database users are not part of the project:** the deployment scripts exclude users and logins from every comparison (`scripts/lib.sh`, `PRINCIPAL_EXCLUDES`). A deployment never drops them, and drift checks ignore them.
+
+**Setup from scratch** (once per machine):
+
+```bash
+make up                           # SQL Server containers + dwh-uat network
+make uat-logins                   # logins + DwhDemo users
+make runner-up runner-register    # runner container; creates the project runner on GitLab
+./scripts/runner.sh protect-develop
+./scripts/runner.sh ci-variables  # UAT_* CI/CD variables from docker/.env
+./scripts/runner.sh migrate-archive   # only if an archive exists in .data/deployments/uat
+make runner-status
+```
+
+To rotate a login password, change it in `docker/.env`, then run `make uat-logins` and `./scripts/runner.sh ci-variables`. To retire the runner, run `scripts/runner.sh unregister --confirm`, which deletes it on GitLab and in the container.

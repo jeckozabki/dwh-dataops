@@ -291,6 +291,12 @@ Notes:
 - **Deploy suite:** the service container's machine name is generated, so `run-db-suites.sh` passes it to the deploy suite as `DEPLOY_EXPECTED_SERVER`. It only does this after the fixture guard has proven that the instance is disposable.
 - **Reproducing a CI failure locally:** `make test` runs the same suites against `sqlserver-test`.
 
+## 12. UAT jobs and the local runner
+
+UAT is deployed by the manual `deploy-uat` job of a `develop` pipeline, on a GitLab runner container on this machine. `etl-uat` and `rollback-uat` are manual jobs too. They use dedicated logins, never SA.
+
+Setup, security controls and operation are described in [deployment-runbook.md §8](deployment-runbook.md#8-local-runner-and-uat-logins). Make targets: `uat-logins`, `runner-up`, `runner-register`, `runner-status`, `runner-down`, `uat-archive`.
+
 ## Troubleshooting
 
 - **Python or other host clients can't connect to `localhost`.** On this host `localhost` resolves to IPv6 `::1` first, but the ports are published on `127.0.0.1` only. Use `127.0.0.1,14330` as the server address, not `localhost`.

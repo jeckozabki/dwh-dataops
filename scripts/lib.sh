@@ -37,6 +37,12 @@ sql_exec() {
 # Populate the TARGET_ARGS array with SqlPackage target connection arguments for an environment.
 # NOTE: SqlPackage only accepts the password as an argument, so it is briefly visible in the
 # local process list. Acceptable for the local containers; CI/UAT handling is in M7/M8.
+# Database users and logins are managed per environment (scripts/sql-logins.sh), not by the
+# project, so every comparison against a live database ignores them. SqlPackage 170.5 ignores
+# ExcludeObjectTypes/DoNotDropObjectTypes in publish profiles (seen in M9); on the command line
+# it honours them, so the option goes with the target arguments.
+PRINCIPAL_EXCLUDES=("/p:ExcludeObjectTypes=Users;Logins")
+
 sqlpackage_target_args() {
     local env="$1" upper port pw
     container_for "$env" >/dev/null
@@ -44,7 +50,7 @@ sqlpackage_target_args() {
     port="$(grep "^MSSQL_${upper}_PORT=" "$ENV_FILE" | cut -d= -f2-)"
     pw="$(grep "^MSSQL_${upper}_SA_PASSWORD=" "$ENV_FILE" | cut -d= -f2-)"
     [[ -n "$port" && -n "$pw" ]] || die "missing MSSQL_${upper}_PORT/PASSWORD in docker/.env"
-    TARGET_ARGS=(/tsn:"127.0.0.1,$port" /tu:sa /tp:"$pw" /ttsc:True)
+    TARGET_ARGS=(/tsn:"127.0.0.1,$port" /tu:sa /tp:"$pw" /ttsc:True "${PRINCIPAL_EXCLUDES[@]}")
 }
 
 # Read one key from docker/.env.
@@ -102,7 +108,7 @@ expected_server() {
 ensure_dwh_env() {
     if [[ -z "${DWH_SQL_HOST:-}" ]]; then export_dwh_env "$1"; fi
     DWH_TARGET=(/tsn:"$DWH_SQL_HOST,$DWH_SQL_PORT" /tu:"$DWH_SQL_USER" /tp:"$DWH_SQL_PASSWORD" /ttsc:True
-                /tdn:"${DWH_DATABASE:-DwhDemo}")
+                /tdn:"${DWH_DATABASE:-DwhDemo}" "${PRINCIPAL_EXCLUDES[@]}")
 }
 
 dtool() { uv run --project "$REPO_ROOT" python "$REPO_ROOT/scripts/deploytool.py" "$@"; }
