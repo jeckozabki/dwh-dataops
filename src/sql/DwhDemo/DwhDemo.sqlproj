@@ -26,6 +26,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PostDeploy Include="PostDeployment/Script.PostDeployment.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
     <SqlCmdVariable Include="SourceDatabase">
       <DefaultValue>AdventureWorks2022</DefaultValue>
     </SqlCmdVariable>

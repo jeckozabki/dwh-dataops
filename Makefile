@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl-sql test-sql
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -79,3 +79,12 @@ report-dev: build ## DeployReport + script for dev without publishing
 
 check-idempotent: ## Fail if the dev database differs from the built dacpac
 	@./scripts/publish.sh dev --assert-no-changes
+
+# --- ETL (M4) ---
+FROM ?= 2013-01-01
+TO   ?= 2013-12-31
+etl-sql: ## Interim SQL-only ETL batch on dev: make etl-sql FROM=2013-01-01 TO=2013-12-31
+	@./scripts/run-etl-sql.sh dev $(FROM) $(TO)
+
+test-sql: ## Run T-SQL tests (SCD2, DQ negative, failure recovery) against dev
+	@./scripts/run-sql-tests.sh dev

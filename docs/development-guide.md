@@ -124,6 +124,60 @@ UAT is never published with `publish.sh`. It goes through the controlled deploym
 
 **Idempotency:** publishing the same dacpac twice must report no operations. Write CHECK constraints the way SQL Server stores them. For example, `[Status] IN ('A','B')` must be written as `[Status] = 'B' OR [Status] = 'A'`. Otherwise every publish drops and re-creates the constraint.
 
+## 7. ETL: warehouse model and procedures
+
+**Warehouse objects:**
+
+| Object | Purpose |
+|---|---|
+| `stg.ProductCategory`, `stg.ProductSubcategory`, `stg.Product` | full copy of product reference data, reloaded every batch |
+| `stg.InternetSales` | online order lines for the batch window |
+| `dw.DimDate` | calendar, key `yyyymmdd`; names independent of session language |
+| `dw.DimProductCategory` | SCD1, `ProductCategoryBK` = ProductCategoryID |
+| `dw.DimProduct` | SCD2 on cost, price, subcategory and category; SCD1 on everything else (see the header of `usp_LoadDimProduct`) |
+| `dw.FactInternetSales` | one row per order line, business key (`SalesOrderID`, `SalesOrderDetailID`) |
+| `dw.vInternetSales`, `etl.vBatchSummary` | consumer view and batch monitoring view |
+
+The unknown members (key `-1`) of every dimension are created by the post-deployment script, which is idempotent.
+
+**Batch flow** (one batch = one inclusive order-date window; only one batch can run at a time):
+
+```
+etl.usp_StartBatch @WindowFrom, @WindowTo -> @BatchId
+  etl.usp_StageSource             delete + reload staging (products in full, order lines in the window)
+  etl.usp_LoadDimDate             insert any missing dates (window + due/ship dates)
+  etl.usp_LoadDimProductCategory  SCD1 upsert
+  etl.usp_LoadDimProduct          SCD1 overwrite, SCD2 versioning (@EffectiveDate, default today UTC)
+  etl.usp_LoadFactInternetSales   delete the window + insert, in one transaction
+  dq.usp_RunChecks                11 checks -> dq.CheckResult, @ErrorCount
+etl.usp_EndBatch @BatchId, 'Succeeded' | 'Failed'
+```
+
+**How each step behaves:**
+- Each step logs to `etl.BatchStep` (status, timestamps, rows inserted/updated/deleted) before and after its own transaction.
+- When a step fails, its changes are rolled back, the step is logged `Failed` with the error number and message, and the error is re-raised.
+- **Reruns are safe.** Rerunning a window produces identical results: dimensions report 0 changes and facts are replaced one-for-one. A failed batch is recovered simply by running the window again.
+- **A batch stuck as `Running`** (for example after a crashed runner) blocks new batches with error 50002. Release it with `EXEC etl.usp_EndBatch @BatchId = <id>, @Status = 'Failed', @ErrorMessage = N'...'`.
+
+**Running the ETL.** The supported orchestrator is the Python runner (M5). For direct verification of the procedures:
+
+```bash
+make etl-sql FROM=2013-01-01 TO=2013-12-31   # one SQL-only batch on dev
+make test-sql                                # SCD2, DQ negative and failure-recovery tests (dev)
+```
+
+The SQL tests run in rolled-back transactions, except `failure_recovery.sql`. That test checks a step's own rollback, so it leaves one `Failed` batch in the history.
+
+**Reference results on dev (full AdventureWorks2022):**
+
+| Window | Order lines | Sales |
+|---|---|---|
+| 2011 | 1,201 | 3,863,120.2134 |
+| 2012 | 2,743 | 6,390,599.9473 |
+| 2013 | 28,959 | 10,732,127.33 |
+| 2014 | 27,495 | 8,372,829.73 |
+| **all** | **60,398** (27,659 orders) | **29,358,677.2207**, equal to AdventureWorksDW2022, including per category |
+
 ## Troubleshooting
 
 - **Python or other host clients can't connect to `localhost`.** On this host `localhost` resolves to IPv6 `::1` first, but the ports are published on `127.0.0.1` only. Use `127.0.0.1,14330` as the server address, not `localhost`.

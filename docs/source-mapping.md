@@ -94,7 +94,7 @@ Only the columns marked **used** feed the warehouse. Types are as reported by `s
 | LineTotal | numeric(38,6), computed | NOT NULL | ✅ | → `SalesAmount`; the reconciliation measure |
 | rowguid, ModifiedDate | | NOT NULL | | |
 
-## 3. Target mapping (implemented in M3/M4)
+## 3. Target mapping (implemented in M4)
 
 | Target | Grain | Business key | Source |
 |---|---|---|---|

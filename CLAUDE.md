@@ -40,5 +40,8 @@ implement in small increments → run build/tests → fix → review `git diff` 
 - Publishing must be idempotent (`scripts/publish.sh dev --assert-no-changes` after a publish).
   Write CHECK constraints in the form SQL Server stores them: `IN ('a','b')` must be written as
   `[c] = 'b' OR [c] = 'a'` (reversed), or every publish drops/re-creates the constraint.
+- ETL procedures use `SET XACT_ABORT ON`: an error inside them dooms any caller transaction, so
+  error-path tests cannot run inside an outer BEGIN TRAN/ROLLBACK (see tests/sql/*.sql patterns).
+  Use table variables, not temp tables, to keep test results across a ROLLBACK.
 - Conventions: surrogate keys `<Entity>Key INT IDENTITY`, business keys `<Entity>BK`,
   unknown member `-1`, explicitly named constraints (`PK_`, `FK_`, `UX_`, `IX_`, `CK_`, `DF_`).
