@@ -1,0 +1,45 @@
+# sqlfluff configuration for the T-SQL in this repository (make lint-sql).
+# Goal: catch real problems (ambiguous references, implicit joins, keyword casing, unparsable
+# code) without fighting the aligned SSDT layout used throughout the SQL project.
+# Every excluded rule is listed with its reason. Do not add exclusions without one.
+
+[sqlfluff]
+dialect = tsql
+# SQLCMD variables only appear as quoted identifiers ([$(SourceDatabase)]), which parse as-is.
+templater = raw
+max_line_length = 140
+processes = 0
+exclude_rules =
+    # LT01 spacing: column definitions and assignments are aligned in columns (SSDT style).
+    LT01,
+    # LT02 indentation: continuation lines are aligned to the expression, not to fixed tab stops.
+    LT02,
+    # LT09/LT14 select-target and keyword line placement: compact SELECT lists are used on purpose.
+    LT09,
+    LT14,
+    # CP02/RF06 identifiers: bracketed PascalCase identifiers are the project convention.
+    CP02,
+    RF06,
+    # AL03 expressions without alias: inside INSERT ... SELECT the target column list names them.
+    AL03,
+    # ST09 join condition order: both orders read naturally; not a correctness issue.
+    ST09,
+    # LT11 set operators on their own line: the compact null-safe comparison idiom
+    # EXISTS (SELECT a EXCEPT SELECT b) and short UNION ALL lists read better inline.
+    LT11
+
+[sqlfluff:rules:references.special_chars]
+# SQLCMD variables in cross-database references: [$(SourceDatabase)].[Sales].[...]
+additional_allowed_characters = $()
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.literals]
+capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.types]
+extended_capitalisation_policy = upper

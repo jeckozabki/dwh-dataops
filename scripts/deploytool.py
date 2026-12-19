@@ -1,0 +1,244 @@
+"""Deployment helper for scripts/deploy.sh and scripts/rollback.sh.
+
+Connects with the DWH_* environment variables (same as the ETL runner); no credentials in code.
+
+Commands:
+  server-name                         print the target server's machine name
+  db-exists                           exit 0 if the warehouse database exists, else 1
+  state <env>                         JSON of the current version of <env> (latest row with
+                                      SchemaApplied = 1), {} if the database does not exist
+  dacinfo <dacpac>                    JSON {name, version, sha256} of a dacpac
+  classify <report.xml>               JSON {irreversible, reasons, operations}; exit 0
+  discards <report.xml>               JSON list of data the (rollback) report would discard
+  record <manifest.json>              insert a deploy.DeploymentHistory row; prints its id
+  apply <script.sql> [VAR=value ...]  run a SQLCMD-mode script (setvar, on error exit, GO)
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import re
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import mssql_python
+
+from dwh_etl.config import Settings
+
+_GO = re.compile(r"^\s*GO\s*$", re.IGNORECASE)
+_SETVAR = re.compile(r'^\s*:setvar\s+(\w+)\s+(?:"(.*)"|(\S+))\s*$', re.IGNORECASE)
+_VAR = re.compile(r"\$\((\w+)\)")
+
+
+def _connect(database: str = "master") -> Any:
+    settings = Settings.from_env()
+    cs = dataclasses.replace(settings, database=database).connection_string()
+    return mssql_python.connect(cs, autocommit=True, timeout=settings.login_timeout)
+
+
+def _rows(
+    sql: str, params: tuple[Any, ...] = (), database: str = "master"
+) -> list[tuple[Any, ...]]:
+    conn = _connect(database)
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        rows = [tuple(r) for r in cur.fetchall()]
+        cur.close()
+        return rows
+    finally:
+        conn.close()
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _warehouse() -> str:
+    return Settings.from_env().database
+
+
+def server_name() -> str:
+    return str(_rows("SELECT CAST(SERVERPROPERTY('MachineName') AS NVARCHAR(128))")[0][0])
+
+
+def db_exists() -> bool:
+    return bool(_rows("SELECT COUNT(*) FROM sys.databases WHERE name = ?", (_warehouse(),))[0][0])
+
+
+def state(env: str) -> dict[str, Any]:
+    """Latest successful action: what version the environment is at, and where its dacpac is."""
+    if not db_exists():
+        return {}
+    has_table = _rows("SELECT OBJECT_ID('deploy.DeploymentHistory')", database=_warehouse())[0][0]
+    if has_table is None:
+        return {"database_exists": True, "history": False}
+    rows = _rows(
+        "SELECT TOP (1) DeploymentId, Action, DeploymentRef, DacVersion, DacpacSha256, "
+        "PreviousDacVersion, ArchivePath FROM deploy.DeploymentHistory "
+        "WHERE Environment = ? AND SchemaApplied = 1 ORDER BY DeploymentId DESC",
+        (env,),
+        database=_warehouse(),
+    )
+    if not rows:
+        return {"database_exists": True, "history": False}
+    r = rows[0]
+    keys = ["deployment_id", "action", "ref", "version", "sha256", "previous_version", "archive"]
+    return {"database_exists": True, "history": True, **dict(zip(keys, r, strict=True))}
+
+
+def dacinfo(path: Path) -> dict[str, str]:
+    with zipfile.ZipFile(path) as z:
+        root = ET.fromstring(z.read("DacMetadata.xml"))  # noqa: S314 - our own build output
+    ns = {"d": root.tag.split("}")[0].strip("{")} if root.tag.startswith("{") else {}
+    find = (lambda t: root.findtext(f"d:{t}", namespaces=ns)) if ns else root.findtext
+    return {"name": find("Name") or "", "version": find("Version") or "", "sha256": sha256(path)}
+
+
+def _report(path: Path) -> tuple[list[str], dict[str, list[tuple[str, str]]]]:
+    root = ET.parse(path).getroot()  # noqa: S314 - SqlPackage report we generated
+    alerts: list[str] = []
+    ops: dict[str, list[tuple[str, str]]] = {}
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag == "Alert":
+            for issue in el:
+                alerts.append(f"{el.get('Name')}: {issue.get('Value')}")
+        elif tag == "Operation":
+            ops[el.get("Name") or "?"] = [(i.get("Value") or "", i.get("Type") or "") for i in el]
+    return alerts, ops
+
+
+# Operations that destroy stored data and that a rollback script cannot undo.
+_DATA_DROPS = {"SqlTable", "SqlSimpleColumn", "SqlComputedColumn"}
+
+
+def classify(path: Path) -> dict[str, Any]:
+    alerts, ops = _report(path)
+    reasons = [a for a in alerts if a.startswith("DataIssue")]
+    reasons += [f"drop {t}: {v}" for v, t in ops.get("Drop", []) if t in _DATA_DROPS]
+    return {
+        "irreversible": bool(reasons),
+        "reasons": reasons,
+        "operations": {k: [v for v, _ in items] for k, items in ops.items()},
+    }
+
+
+def discards(path: Path) -> list[str]:
+    alerts, ops = _report(path)
+    found = [a for a in alerts if a.startswith("DataIssue")]
+    found += [f"drop {t}: {v}" for v, t in ops.get("Drop", []) if t in _DATA_DROPS]
+    return found
+
+
+def record(manifest: Path) -> int:
+    m = json.loads(manifest.read_text(encoding="utf-8"))
+    cols = [
+        "Environment", "Action", "DeploymentRef", "DacVersion", "DacpacSha256",
+        "PreviousDacVersion",
+        "PreviousDacpacSha256", "DeployReportSha256", "RollbackScriptSha256", "Reversible",
+        "CommitSha", "PipelineId", "ArchivePath", "Status", "SchemaApplied", "StartedAtUtc",
+        "Notes",
+    ]  # fmt: skip
+    keys = [
+        "environment", "action", "ref", "version", "sha256", "previous_version",
+        "previous_sha256", "deploy_report_sha256", "rollback_script_sha256", "reversible",
+        "commit_sha", "pipeline_id", "archive", "status", "schema_applied", "started_at_utc",
+        "notes",
+    ]  # fmt: skip
+    values = tuple(m.get(k) for k in keys)
+    sql = (
+        f"SET NOCOUNT ON; INSERT INTO deploy.DeploymentHistory ({', '.join(cols)}) "  # noqa: S608
+        f"VALUES ({', '.join('?' for _ in cols)}); SELECT CAST(SCOPE_IDENTITY() AS INT);"
+    )
+    return int(_rows(sql, values, database=_warehouse())[0][0])
+
+
+def parse_sqlcmd(script: str, variables: dict[str, str]) -> list[str]:
+    """Split a SQLCMD-mode script into batches, applying :setvar and $(var) substitution."""
+    env = dict(variables)
+    batches: list[str] = []
+    current: list[str] = []
+    for line in script.splitlines():
+        m = _SETVAR.match(line)
+        if m:
+            env.setdefault(m.group(1), m.group(2) if m.group(2) is not None else m.group(3))
+            continue
+        stripped = line.strip().lower()
+        if stripped.startswith(":on error"):
+            if stripped != ":on error exit":
+                raise ValueError(f"unsupported SQLCMD directive: {line.strip()}")
+            continue
+        if stripped.startswith(":"):
+            raise ValueError(f"unsupported SQLCMD directive: {line.strip()}")
+        if _GO.match(line):
+            batches.append("\n".join(current))
+            current = []
+            continue
+
+        def sub(match: re.Match[str]) -> str:
+            name = match.group(1)
+            if name not in env:
+                raise ValueError(f"SQLCMD variable $({name}) is not defined")
+            return env[name]
+
+        current.append(_VAR.sub(sub, line))
+    batches.append("\n".join(current))
+    return [b for b in batches if b.strip()]
+
+
+def apply(script: Path, variables: dict[str, str]) -> None:
+    """Run every batch in order; stop at the first error (like sqlcmd with :on error exit)."""
+    # Byte-order marks can appear mid-file when generated scripts are concatenated.
+    text = script.read_text(encoding="utf-8-sig").replace("\ufeff", "")
+    batches = parse_sqlcmd(text, variables)
+    conn = _connect("master")
+    try:
+        cur = conn.cursor()
+        for i, batch in enumerate(batches, 1):
+            try:
+                cur.execute(batch)
+                while cur.nextset():
+                    pass
+            except mssql_python.Error as exc:
+                raise SystemExit(f"batch {i}/{len(batches)} failed: {exc}") from None
+        cur.close()
+    finally:
+        conn.close()
+    print(f"applied {len(batches)} batches from {script.name}")
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 3
+    cmd, args = argv[0], argv[1:]
+    if cmd == "server-name":
+        print(server_name())
+    elif cmd == "db-exists":
+        return 0 if db_exists() else 1
+    elif cmd == "state":
+        print(json.dumps(state(args[0]), default=str))
+    elif cmd == "dacinfo":
+        print(json.dumps(dacinfo(Path(args[0]))))
+    elif cmd == "classify":
+        print(json.dumps(classify(Path(args[0])), indent=2))
+    elif cmd == "discards":
+        print(json.dumps(discards(Path(args[0])), indent=2))
+    elif cmd == "record":
+        print(record(Path(args[0])))
+    elif cmd == "apply":
+        apply(Path(args[0]), dict(a.split("=", 1) for a in args[1:]))
+    else:
+        print(__doc__, file=sys.stderr)
+        return 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

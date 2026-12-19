@@ -1,0 +1,56 @@
+diff -ruN -x bin -x obj a/DwhDemo/DwhDemo.sqlproj b/DwhDemo/DwhDemo.sqlproj
+--- a/DwhDemo/DwhDemo.sqlproj
++++ b/DwhDemo/DwhDemo.sqlproj
+@@ -15,7 +15,7 @@
+     <!-- Every T-SQL warning fails the build; accepted warnings must be suppressed per file
+          with a documented justification, never globally. -->
+     <TreatTSqlWarningsAsErrors>True</TreatTSqlWarningsAsErrors>
+-    <DacVersion>0.2.0</DacVersion>
++    <DacVersion>0.2.1</DacVersion>
+   </PropertyGroup>
+ 
+   <ItemGroup>
+diff -ruN -x bin -x obj a/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql b/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql
+--- a/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql
++++ b/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql
+@@ -21,7 +21,7 @@
+ 
+     IF @@ROWCOUNT = 0
+     BEGIN
+-        DECLARE @Msg NVARCHAR (200) = CONCAT(N'Batch ', @BatchId, N' does not exist or is not Running.');
++        DECLARE @Msg NVARCHAR (200) = CONCAT(N'Batch ', @BatchId, N' does not exist or is not Running (candidate).');
+         THROW 50004, @Msg, 1;
+     END;
+ END;
+diff -ruN -x bin -x obj a/DwhDemo/Tables/dw/DimProduct.sql b/DwhDemo/Tables/dw/DimProduct.sql
+--- a/DwhDemo/Tables/dw/DimProduct.sql
++++ b/DwhDemo/Tables/dw/DimProduct.sql
+@@ -17,6 +17,7 @@
+     [ProductLine]            NCHAR (2)     NULL,
+     [Class]                  NCHAR (2)     NULL,
+     [Style]                  NCHAR (2)     NULL,
++    [Size]                   NVARCHAR (5)  NULL,
+     [ProductSubcategoryBK]   INT           NULL,
+     [ProductSubcategoryName] NVARCHAR (50) NULL,
+     [ProductCategoryKey]     INT           NOT NULL,
+diff -ruN -x bin -x obj a/DwhDemo/Views/dw/vInternetSales.sql b/DwhDemo/Views/dw/vInternetSales.sql
+--- a/DwhDemo/Views/dw/vInternetSales.sql
++++ b/DwhDemo/Views/dw/vInternetSales.sql
+@@ -10,6 +10,7 @@
+     p.[ProductBK],
+     p.[ProductNumber],
+     p.[ProductName],
++    p.[Size]                   AS [ProductSize],
+     p.[ProductSubcategoryName],
+     c.[ProductCategoryName],
+     f.[CustomerBK],
+diff -ruN -x bin -x obj a/DwhDemo/Views/dw/vProductSize.sql b/DwhDemo/Views/dw/vProductSize.sql
+--- a/DwhDemo/Views/dw/vProductSize.sql
++++ b/DwhDemo/Views/dw/vProductSize.sql
+@@ -0,0 +1,6 @@
++-- Rollback-test candidate only (tests/fixtures/rollback/reversible.patch): new object.
++CREATE VIEW [dw].[vProductSize]
++AS
++SELECT p.[ProductBK], p.[ProductName], p.[Size]
++FROM [dw].[DimProduct] AS p
++WHERE p.[IsCurrent] = 1;

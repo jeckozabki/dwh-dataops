@@ -1,0 +1,49 @@
+{
+  "_comment": "Expected results for tests/fixtures/source_seed.sql. Worked out by hand from the seed (line total = UnitPrice * (1 - UnitPriceDiscount) * OrderQty, online orders only, window inclusive by order date) and cross-checked against dq.fnSourceInternetSales. Never regenerate from the ETL's own output.",
+  "windows": {
+    "A": {
+      "window_from": "2024-01-01",
+      "window_to": "2024-01-31",
+      "order_lines": 9,
+      "orders": 5,
+      "sales_amount": "10189.343000",
+      "stage_rows": 26,
+      "by_category": {
+        "Accessories": {"lines": 4, "sales_amount": "124.930000"},
+        "Bikes": {"lines": 3, "sales_amount": "9995.423000"},
+        "Clothing": {"lines": 1, "sales_amount": "49.990000"},
+        "Unknown": {"lines": 1, "sales_amount": "19.000000"}
+      }
+    },
+    "B": {
+      "window_from": "2024-02-01",
+      "window_to": "2024-02-29",
+      "order_lines": 5,
+      "orders": 3,
+      "sales_amount": "7029.720200",
+      "stage_rows": 22,
+      "by_category": {
+        "Accessories": {"lines": 1, "sales_amount": "9.980000"},
+        "Bikes": {"lines": 2, "sales_amount": "6910.260200"},
+        "Clothing": {"lines": 1, "sales_amount": "99.980000"},
+        "Unknown": {"lines": 1, "sales_amount": "9.500000"}
+      }
+    }
+  },
+  "source_all_online": {"order_lines": 16, "orders": 10, "sales_amount": "17259.043200"},
+  "after_windows_a_and_b": {
+    "dim_product_rows": 10,
+    "dim_product_category_rows": 4,
+    "dim_date_rows_excluding_unknown": 72,
+    "dim_date_first": 20240101,
+    "dim_date_last": 20240312,
+    "fact_rows_without_ship_date": 2
+  },
+  "included_order_ids": [75001, 75002, 75004, 75005, 75006, 75007, 75008, 75010],
+  "excluded_order_ids": {
+    "75000": "online, one instant before window A",
+    "75003": "offline order inside window A",
+    "75009": "offline order inside window B",
+    "75011": "online, first instant after window B"
+  }
+}

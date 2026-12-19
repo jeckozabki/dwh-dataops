@@ -1,0 +1,24 @@
+diff -ruN -x bin -x obj a/DwhDemo/DwhDemo.sqlproj b/DwhDemo/DwhDemo.sqlproj
+--- a/DwhDemo/DwhDemo.sqlproj
++++ b/DwhDemo/DwhDemo.sqlproj
+@@ -15,7 +15,7 @@
+     <!-- Every T-SQL warning fails the build; accepted warnings must be suppressed per file
+          with a documented justification, never globally. -->
+     <TreatTSqlWarningsAsErrors>True</TreatTSqlWarningsAsErrors>
+-    <DacVersion>0.2.0</DacVersion>
++    <DacVersion>0.2.2</DacVersion>
+   </PropertyGroup>
+ 
+   <ItemGroup>
+diff -ruN -x bin -x obj a/DwhDemo/Tables/dw/DimProduct.sql b/DwhDemo/Tables/dw/DimProduct.sql
+--- a/DwhDemo/Tables/dw/DimProduct.sql
++++ b/DwhDemo/Tables/dw/DimProduct.sql
+@@ -11,7 +11,7 @@
+     [ProductBK]              INT           NOT NULL,
+     [ProductNumber]          NVARCHAR (25) NOT NULL,
+     [ProductName]            NVARCHAR (50) NOT NULL,
+-    [Color]                  NVARCHAR (15) NULL,
++    [Color]                  NVARCHAR (10) NULL,
+     [StandardCost]           MONEY         NULL,
+     [ListPrice]              MONEY         NULL,
+     [ProductLine]            NCHAR (2)     NULL,

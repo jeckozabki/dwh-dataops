@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Reference-only model of the AdventureWorks2022 objects that DwhDemo reads.
+  Generated content lives in Schemas/, Types/ and Tables/ (scripts/gen_source_stub.py).
+  Uses:
+    * referenced by DwhDemo.sqlproj so cross-database references compile;
+    * deployed in CI as a fixture source database seeded with deterministic data.
+  Never deploy this project to a real AdventureWorks database.
+-->
+<Project Sdk="Microsoft.Build.Sql">
+  <PropertyGroup>
+    <Name>AdventureWorksSource</Name>
+    <DSP>Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider</DSP>
+    <ModelCollation>1033, CI</ModelCollation>
+    <DefaultCollation>SQL_Latin1_General_CP1_CI_AS</DefaultCollation>
+  </PropertyGroup>
+</Project>
