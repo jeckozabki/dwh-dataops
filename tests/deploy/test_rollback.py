@@ -171,26 +171,26 @@ def test_04_reversible_deploy_and_rollback(
     m = _latest_manifest(env)
     cand = CANDIDATE_VERSIONS["reversible"]
     assert (m["version"], m["previous_version"], m["reversible"]) == (cand, base_version, True)
-    assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Size')") is not None
-    assert db.scalar("SELECT OBJECT_ID('dw.vProductSize', 'V')") is not None
+    assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Grade')") is not None
+    assert db.scalar("SELECT OBJECT_ID('dw.vProductGrade', 'V')") is not None
     # Permissions: the candidate revokes SELECT on dq from dw_reader and grants SELECT on stg.
     assert _reader_schemas(db) == {"dw", "stg"}
     assert "(candidate)" in db.scalar("SELECT OBJECT_DEFINITION(OBJECT_ID('etl.usp_EndBatch'))")
     discards = json.loads((Path(m["archive"]) / "rollback-discards.json").read_text())
-    assert any("[dw].[DimProduct].[Size]" in d for d in discards)
-    db.execute("UPDATE dw.DimProduct SET Size = N'L' WHERE ProductBK = 771")  # lost on rollback
+    assert any("[dw].[DimProduct].[Grade]" in d for d in discards)
+    db.execute("UPDATE dw.DimProduct SET Grade = N'A' WHERE ProductBK = 771")  # lost on rollback
 
     refused = _run(["scripts/rollback.sh", "test", m["ref"]], env)
     assert refused.returncode != 0 and "--confirm" in refused.stderr
-    assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Size')") is not None
+    assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Grade')") is not None
 
     rolled = _run(
         ["scripts/rollback.sh", "test", m["ref"], "--confirm"], {**env, "CONFIRM_DATABASE": DB}
     )
     assert rolled.returncode == 0, rolled.stdout + rolled.stderr
     assert f"target equals version {base_version}" in rolled.stdout
-    assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Size')") is None
-    assert db.scalar("SELECT OBJECT_ID('dw.vProductSize', 'V')") is None
+    assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Grade')") is None
+    assert db.scalar("SELECT OBJECT_ID('dw.vProductGrade', 'V')") is None
     assert _reader_schemas(db) == {"dw", "dq"}, "the rollback must restore the role permissions"
     assert "(candidate)" not in db.scalar("SELECT OBJECT_DEFINITION(OBJECT_ID('etl.usp_EndBatch'))")
     assert snapshot(db) == before, "data loaded before the deployment must survive the rollback"
@@ -225,7 +225,7 @@ def test_06_drift_is_refused(env: dict[str, str], db: Db) -> None:
     )
     db.execute("REVOKE SELECT ON SCHEMA::[etl] TO [dw_reader]")
     # A hand-changed object.
-    db.execute("EXEC('ALTER VIEW dw.vProductSize AS SELECT 1 AS x')")
+    db.execute("EXEC('ALTER VIEW dw.vProductGrade AS SELECT 1 AS x')")
     result = _deploy(env)
     assert result.returncode == 1 and "drift" in result.stderr
     rolled = _run(

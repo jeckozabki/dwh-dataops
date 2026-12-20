@@ -35,11 +35,11 @@ BEGIN
 
         INSERT INTO [stg].[Product]
             ([ProductID], [Name], [ProductNumber], [Color], [StandardCost], [ListPrice], [ProductLine],
-             [Class], [Style], [ProductSubcategoryID], [SellStartDate], [SellEndDate], [DiscontinuedDate],
-             [ModifiedDate], [BatchId])
+             [Class], [Style], [Size], [Weight], [WeightUnitMeasureCode], [ProductSubcategoryID],
+             [SellStartDate], [SellEndDate], [DiscontinuedDate], [ModifiedDate], [BatchId])
         SELECT p.[ProductID], p.[Name], p.[ProductNumber], p.[Color], p.[StandardCost], p.[ListPrice], p.[ProductLine],
-               p.[Class], p.[Style], p.[ProductSubcategoryID], p.[SellStartDate], p.[SellEndDate], p.[DiscontinuedDate],
-               p.[ModifiedDate], @BatchId
+               p.[Class], p.[Style], p.[Size], p.[Weight], p.[WeightUnitMeasureCode], p.[ProductSubcategoryID],
+               p.[SellStartDate], p.[SellEndDate], p.[DiscontinuedDate], p.[ModifiedDate], @BatchId
         FROM [$(SourceDatabase)].[Production].[Product] AS p;
         SET @Inserted += @@ROWCOUNT;
 

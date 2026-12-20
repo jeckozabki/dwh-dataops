@@ -3,7 +3,8 @@
 --     A change closes the current version (ValidTo = @EffectiveDate - 1, IsCurrent = 0) and opens a
 --     new version from @EffectiveDate. If the current version already starts on/after
 --     @EffectiveDate (second change on the same day), it is corrected in place instead.
---   SCD Type 1 attributes: everything else; overwritten on every version of the product
+--   SCD Type 1 attributes: everything else (including Size, Weight, WeightUnitMeasureCode);
+--     overwritten on every version of the product
 --     (ProductSubcategoryName on every version referencing that subcategory).
 --   New products get an initial version valid from 1900-01-01, so all historical orders resolve.
 -- Idempotent: a rerun with unchanged staging changes nothing.
@@ -33,6 +34,9 @@ BEGIN
             [ProductLine]            NCHAR (2)     NULL,
             [Class]                  NCHAR (2)     NULL,
             [Style]                  NCHAR (2)     NULL,
+            [Size]                   NVARCHAR (5)  NULL,
+            [Weight]                 DECIMAL (8, 2) NULL,
+            [WeightUnitMeasureCode]  NCHAR (3)     NULL,
             [ProductSubcategoryBK]   INT           NULL,
             [ProductSubcategoryName] NVARCHAR (50) NULL,
             [ProductCategoryKey]     INT           NOT NULL,
@@ -44,7 +48,8 @@ BEGIN
 
         INSERT INTO #src
         SELECT p.[ProductID], p.[ProductNumber], p.[Name] AS [ProductName], p.[Color], p.[StandardCost], p.[ListPrice],
-               p.[ProductLine], p.[Class], p.[Style], p.[ProductSubcategoryID], sc.[Name] AS [ProductSubcategoryName],
+               p.[ProductLine], p.[Class], p.[Style], p.[Size], p.[Weight], p.[WeightUnitMeasureCode],
+               p.[ProductSubcategoryID], sc.[Name] AS [ProductSubcategoryName],
                COALESCE(c.[ProductCategoryKey], -1),
                CAST(p.[SellStartDate] AS DATE), CAST(p.[SellEndDate] AS DATE), CAST(p.[DiscontinuedDate] AS DATE),
                p.[ModifiedDate]
@@ -64,6 +69,9 @@ BEGIN
             d.[ProductLine]            = s.[ProductLine],
             d.[Class]                  = s.[Class],
             d.[Style]                  = s.[Style],
+            d.[Size]                   = s.[Size],
+            d.[Weight]                 = s.[Weight],
+            d.[WeightUnitMeasureCode]  = s.[WeightUnitMeasureCode],
             d.[SellStartDate]          = s.[SellStartDate],
             d.[SellEndDate]            = s.[SellEndDate],
             d.[DiscontinuedDate]       = s.[DiscontinuedDate],
@@ -77,9 +85,11 @@ BEGIN
         -- noqa: disable=RF01
         WHERE EXISTS (
             SELECT s.[ProductNumber], s.[ProductName], s.[Color], s.[ProductLine], s.[Class], s.[Style],
+                   s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
                    s.[SellStartDate], s.[SellEndDate], s.[DiscontinuedDate]
             EXCEPT
             SELECT d.[ProductNumber], d.[ProductName], d.[Color], d.[ProductLine], d.[Class], d.[Style],
+                   d.[Size], d.[Weight], d.[WeightUnitMeasureCode],
                    d.[SellStartDate], d.[SellEndDate], d.[DiscontinuedDate]
         );
         -- noqa: enable=RF01
@@ -143,11 +153,13 @@ BEGIN
         -- ... and open the new one.
         INSERT INTO [dw].[DimProduct]
             ([ProductBK], [ProductNumber], [ProductName], [Color], [StandardCost], [ListPrice], [ProductLine],
-             [Class], [Style], [ProductSubcategoryBK], [ProductSubcategoryName], [ProductCategoryKey],
+             [Class], [Style], [Size], [Weight], [WeightUnitMeasureCode],
+             [ProductSubcategoryBK], [ProductSubcategoryName], [ProductCategoryKey],
              [SellStartDate], [SellEndDate], [DiscontinuedDate], [ValidFrom], [ValidTo], [IsCurrent],
              [SourceModifiedDate], [InsertedBatchId], [InsertedAtUtc])
         SELECT s.[ProductBK], s.[ProductNumber], s.[ProductName], s.[Color], s.[StandardCost], s.[ListPrice], s.[ProductLine],
-               s.[Class], s.[Style], s.[ProductSubcategoryBK], s.[ProductSubcategoryName], s.[ProductCategoryKey],
+               s.[Class], s.[Style], s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
+               s.[ProductSubcategoryBK], s.[ProductSubcategoryName], s.[ProductCategoryKey],
                s.[SellStartDate], s.[SellEndDate], s.[DiscontinuedDate], @EffectiveDate, '9999-12-31', 1,
                s.[SourceModifiedDate], @BatchId, @Now
         FROM #src AS s
@@ -157,11 +169,13 @@ BEGIN
         -- 3. New products: initial version covering all history.
         INSERT INTO [dw].[DimProduct]
             ([ProductBK], [ProductNumber], [ProductName], [Color], [StandardCost], [ListPrice], [ProductLine],
-             [Class], [Style], [ProductSubcategoryBK], [ProductSubcategoryName], [ProductCategoryKey],
+             [Class], [Style], [Size], [Weight], [WeightUnitMeasureCode],
+             [ProductSubcategoryBK], [ProductSubcategoryName], [ProductCategoryKey],
              [SellStartDate], [SellEndDate], [DiscontinuedDate], [ValidFrom], [ValidTo], [IsCurrent],
              [SourceModifiedDate], [InsertedBatchId], [InsertedAtUtc])
         SELECT s.[ProductBK], s.[ProductNumber], s.[ProductName], s.[Color], s.[StandardCost], s.[ListPrice], s.[ProductLine],
-               s.[Class], s.[Style], s.[ProductSubcategoryBK], s.[ProductSubcategoryName], s.[ProductCategoryKey],
+               s.[Class], s.[Style], s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
+               s.[ProductSubcategoryBK], s.[ProductSubcategoryName], s.[ProductCategoryKey],
                s.[SellStartDate], s.[SellEndDate], s.[DiscontinuedDate], '1900-01-01', '9999-12-31', 1,
                s.[SourceModifiedDate], @BatchId, @Now
         FROM #src AS s
