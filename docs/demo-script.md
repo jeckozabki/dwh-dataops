@@ -92,15 +92,25 @@ Use the `release` skill:
 1. MR `develop` → `main`, merged.
 2. Tag `v0.3.1` on `main`.
 3. The tag pipeline's `release-package` job produces the dacpac, forward and rollback scripts, classification and checksums.
+   For the first tag there is no previous release, so the package is a **baseline**: the dacpacs, `release.json` and `SHA256SUMS` only.
 
 ## Evidence
-Filled in after the live run: pipeline links, deployment refs, batch ids.
+Live run of 2026-12-20, every gate approved in the session. Fact totals after each successful UAT load:
+60,398 lines, 27,659 orders, 29,358,677.2207.
 
 | Act | Evidence |
 |---|---|
-| 2 | MR / pipeline: |
-| 3 | `deploy-uat` job, deployment ref: |
-| 4 | `etl-uat` job, failed batch: |
-| 5 | `rollback-uat` job, rollback ref; rerun batch: |
-| 6 | MR / pipeline; `deploy-uat` ref; batch: |
-| 7 | tag pipeline, release package: |
+| 0 | `scripts/demo.sh preflight`: 12/12. UAT on 0.2.1 (deployment 2, `20261219T220843Z-af40fb7e`). |
+| 1 | `feature/product-size-weight`, commit `e66fb33` (0.3.0). `make test`: 62 unit, 23 integration, 14 DQ, 21 smoke, 8 deploy. |
+| 2 | [MR !6](https://gitlab.com/andrea-galliano/dwh-dataops/-/merge_requests/6), pipeline 3224895449: green, 128 tests. The defect passes CI. |
+| 3 | [`deploy-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19159741513): deployment 3, ref `20261220T145555Z-db8edf1a`, 0.2.1 → 0.3.0, reversible, smoke 21/21. |
+| 4 | [`etl-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19159741514): batch 6 `Failed` in `load_dim_product`, error 8115 (arithmetic overflow; products 826 and 827 weigh 1050.00 and 1000.00 g). Fact table unchanged. |
+| 5 | [`rollback-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19159741515) with `ROLLBACK_REF=20261220T145555Z-db8edf1a`: history 4, ref `20261220T145923Z-rollback-of-20261220T145555Z-db8edf1a`, verified equal to 0.2.1, smoke ok. [`etl-uat` retry](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19159838770): batch 8 `Succeeded`, DQ 11/11. |
+| 6 | [MR !7](https://gitlab.com/andrea-galliano/dwh-dataops/-/merge_requests/7), pipeline 3224944838: green, 128 tests. The regression fixture fails with error 8115 on `DECIMAL(5,2)` (checked locally). [`deploy-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19160046252): deployment 5, ref `20261220T152659Z-da051273`, 0.2.1 → 0.3.1. [`etl-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19160046253): batch 10 `Succeeded`, DQ 11/11, 205 products with a weight (max 1050.00). |
+| 7 | [MR !8](https://gitlab.com/andrea-galliano/dwh-dataops/-/merge_requests/8) `develop` → `main`, merged as `6bf6d55`. Tag `v0.3.1`; tag pipeline 3225008829 green. [`release-package`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19160347454): baseline package `DwhDemo-v0.3.1` (DwhDemo and AdventureWorksSource dacpacs, `release.json`, `SHA256SUMS` verified). |
+
+**Observations from the run**
+- Fixture-based CI cannot catch data-dependent defects: it passed the planted overflow (ADR 0002). The UAT ETL caught it, and the regression fixture now keeps it out of CI.
+- The rollback script removed the new columns while they were still empty, so nothing of value was lost. Had UAT kept loading for a while, the archived `rollback-discards.json` would have listed the same columns, with data.
+- Batch ids skip (5, 7, 9): the smoke tests after deployments 3 and 5 and after the rollback each run a one-step DQ batch.
+- A manual job can be played with variables only once. A second rollback in the same pipeline needs a newer `develop` pipeline (`recover-uat` skill).
