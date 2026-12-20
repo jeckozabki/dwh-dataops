@@ -65,7 +65,11 @@ VALUES
      28, '2011-05-31', NULL, NULL, '2023-06-01', NULL, NULL, NULL),
     -- discontinued, never sold
     (999, N'Sport-100 Helmet, Black', N'HL-U509-B', 0, 1, N'Black', 4, 3, 13.0863, 34.99, 0, N'S', NULL, NULL,
-     25, '2011-05-31', '2023-12-31', '2023-12-31', '2023-06-01', N'52', 20.42, N'LB');
+     25, '2011-05-31', '2023-12-31', '2023-12-31', '2023-06-01', N'52', 20.42, N'LB'),
+    -- weight regression (0.3.0 stored Weight as DECIMAL(5,2) and overflowed in UAT): real weight 1050.00 G;
+    -- subcategory left NULL (Wheels is not in the fixture), never sold
+    (826, N'LL Road Rear Wheel', N'RW-R623', 1, 1, N'Black', 500, 375, 49.9789, 112.565, 1, N'R', N'L', NULL,
+     NULL, '2012-05-30', NULL, NULL, '2023-06-01', NULL, 1050.00, N'G');
 SET IDENTITY_INSERT [Production].[Product] OFF;
 
 -- Orders. Windows used by the tests: A = 2024-01-01..2024-01-31, B = 2024-02-01..2024-02-29.

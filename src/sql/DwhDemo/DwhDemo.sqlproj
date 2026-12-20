@@ -15,7 +15,7 @@
     <!-- Every T-SQL warning fails the build; accepted warnings must be suppressed per file
          with a documented justification, never globally. -->
     <TreatTSqlWarningsAsErrors>True</TreatTSqlWarningsAsErrors>
-    <DacVersion>0.3.0</DacVersion>
+    <DacVersion>0.3.1</DacVersion>
   </PropertyGroup>
 
   <ItemGroup>

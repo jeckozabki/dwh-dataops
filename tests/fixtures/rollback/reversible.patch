@@ -26,7 +26,7 @@ diff -ruN -x bin -x obj a/DwhDemo/Tables/dw/DimProduct.sql b/DwhDemo/Tables/dw/D
 +++ b/DwhDemo/Tables/dw/DimProduct.sql
 @@ -20,6 +20,7 @@
      [Size]                   NVARCHAR (5)  NULL,
-     [Weight]                 DECIMAL (5, 2) NULL,
+     [Weight]                 DECIMAL (8, 2) NULL,   -- same precision as the source (max 1050.00 in AdventureWorks)
      [WeightUnitMeasureCode]  NCHAR (3)     NULL,
 +    [Grade]                  NVARCHAR (5)  NULL,
      [ProductSubcategoryBK]   INT           NULL,

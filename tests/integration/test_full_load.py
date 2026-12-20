@@ -103,6 +103,9 @@ def test_product_size_and_weight(loaded_db: Settings, dwh: Db) -> None:
         (771, "38", dec("20.35"), "LB "),
         (870, None, None, None),
     ]
+    # Regression: 0.3.0 stored Weight as DECIMAL(5,2) and the UAT load overflowed on 1050.00.
+    weight = dwh.scalar("SELECT Weight FROM dw.DimProduct WHERE ProductBK = 826")
+    assert dec(weight) == dec("1050.00")
     # The reporting view exposes them per sales line.
     view = dwh.rows(
         "SELECT DISTINCT ProductBK, ProductSize, ProductWeight FROM dw.vInternetSales "

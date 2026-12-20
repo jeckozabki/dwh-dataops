@@ -18,7 +18,7 @@ CREATE TABLE [dw].[DimProduct]
     [Class]                  NCHAR (2)     NULL,
     [Style]                  NCHAR (2)     NULL,
     [Size]                   NVARCHAR (5)  NULL,
-    [Weight]                 DECIMAL (5, 2) NULL,
+    [Weight]                 DECIMAL (8, 2) NULL,   -- same precision as the source (max 1050.00 in AdventureWorks)
     [WeightUnitMeasureCode]  NCHAR (3)     NULL,
     [ProductSubcategoryBK]   INT           NULL,
     [ProductSubcategoryName] NVARCHAR (50) NULL,

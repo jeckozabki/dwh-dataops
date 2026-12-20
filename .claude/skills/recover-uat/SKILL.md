@@ -30,10 +30,13 @@ Ask: "Apply the rollback script of deployment `<ref>` (`<new>` → `<prev>`) to 
 - `CONFIRM_DATABASE=DwhDemo`.
 
 ```bash
-glab api --method POST projects/:id/jobs/<id>/play \
-  -F 'job_variables_attributes[][key]=ROLLBACK_REF' -F 'job_variables_attributes[][value]=<ref>' \
-  -F 'job_variables_attributes[][key]=CONFIRM_DATABASE' -F 'job_variables_attributes[][value]=DwhDemo'
+# Write the body to a scratch file: GitLab expects job_variables_attributes as a JSON array.
+printf '{"job_variables_attributes":[{"key":"ROLLBACK_REF","value":"%s"},{"key":"CONFIRM_DATABASE","value":"DwhDemo"}]}' \
+  '<ref>' > "$SCRATCH/play.json"
+glab api --method POST projects/:id/jobs/<id>/play -H 'Content-Type: application/json' --input "$SCRATCH/play.json"
 ```
+`play` only works on a job that is still `manual`. Once `rollback-uat` has run in a pipeline, use the job of a newer
+`develop` pipeline: `retry` reruns a job without job variables, so the confirmation would be missing.
 `rollback.sh` refuses unless that deployment is the current version and the target still matches it (no drift). It then:
 1. applies the script;
 2. verifies the target equals the previous version (including role permissions);
