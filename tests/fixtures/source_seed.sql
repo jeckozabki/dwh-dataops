@@ -40,31 +40,32 @@ SET IDENTITY_INSERT [Production].[Product] ON;
 INSERT INTO [Production].[Product]
     ([ProductID], [Name], [ProductNumber], [MakeFlag], [FinishedGoodsFlag], [Color], [SafetyStockLevel],
      [ReorderPoint], [StandardCost], [ListPrice], [DaysToManufacture], [ProductLine], [Class], [Style],
-     [ProductSubcategoryID], [SellStartDate], [SellEndDate], [DiscontinuedDate], [ModifiedDate])
+     [ProductSubcategoryID], [SellStartDate], [SellEndDate], [DiscontinuedDate], [ModifiedDate],
+     [Size], [Weight], [WeightUnitMeasureCode])
 VALUES
     -- no subcategory, never sold
     (1, N'Adjustable Race', N'AR-5381', 0, 0, NULL, 1000, 750, 0.00, 0.00, 0, NULL, NULL, NULL,
-     NULL, '2008-04-30', NULL, NULL, '2023-06-01'),
+     NULL, '2008-04-30', NULL, NULL, '2023-06-01', NULL, NULL, NULL),
     -- no subcategory, sold online: resolves to the unknown category (-1)
     (4, N'Headset Ball Bearings', N'BE-2908', 0, 0, NULL, 800, 600, 4.75, 9.50, 0, NULL, NULL, NULL,
-     NULL, '2008-04-30', NULL, NULL, '2023-06-01'),
+     NULL, '2008-04-30', NULL, NULL, '2023-06-01', NULL, NULL, NULL),
     (707, N'Sport-100 Helmet, Red', N'HL-U509-R', 0, 1, N'Red', 4, 3, 13.0863, 34.99, 0, N'S', NULL, NULL,
-     25, '2011-05-31', NULL, NULL, '2023-06-01'),
+     25, '2011-05-31', NULL, NULL, '2023-06-01', NULL, NULL, NULL),
     (714, N'Long-Sleeve Logo Jersey, M', N'LJ-0192-M', 0, 1, N'Multi', 4, 3, 38.4923, 49.99, 0, N'S', NULL, N'U',
-     21, '2011-05-31', NULL, NULL, '2023-06-01'),
+     21, '2011-05-31', NULL, NULL, '2023-06-01', N'M', NULL, NULL),
     -- SCD2 test subject (price change): sold in both windows
     (749, N'Road-150 Red, 62', N'BK-R93R-62', 1, 1, N'Red', 100, 75, 2171.2942, 3578.27, 4, N'R', N'H', N'U',
-     2, '2011-05-31', NULL, NULL, '2023-06-01'),
+     2, '2011-05-31', NULL, NULL, '2023-06-01', N'62', 15.00, N'LB'),
     (771, N'Mountain-100 Silver, 38', N'BK-M82S-38', 1, 1, N'Silver', 100, 75, 1912.1544, 3399.99, 4, N'M', N'H', N'U',
-     1, '2011-05-31', NULL, NULL, '2023-06-01'),
+     1, '2011-05-31', NULL, NULL, '2023-06-01', N'38', 20.35, N'LB'),
     (772, N'Mountain-100 Black, 42', N'BK-M82B-42', 1, 1, N'Black', 100, 75, 1898.0944, 3374.99, 4, N'M', N'H', N'U',
-     1, '2011-05-31', NULL, NULL, '2023-06-01'),
+     1, '2011-05-31', NULL, NULL, '2023-06-01', N'42', 20.77, N'LB'),
     -- NULL colour
     (870, N'Water Bottle - 30 oz.', N'WB-H098', 0, 1, NULL, 4, 3, 1.8663, 4.99, 0, N'S', NULL, NULL,
-     28, '2011-05-31', NULL, NULL, '2023-06-01'),
+     28, '2011-05-31', NULL, NULL, '2023-06-01', NULL, NULL, NULL),
     -- discontinued, never sold
     (999, N'Sport-100 Helmet, Black', N'HL-U509-B', 0, 1, N'Black', 4, 3, 13.0863, 34.99, 0, N'S', NULL, NULL,
-     25, '2011-05-31', '2023-12-31', '2023-12-31', '2023-06-01');
+     25, '2011-05-31', '2023-12-31', '2023-12-31', '2023-06-01', N'52', 20.42, N'LB');
 SET IDENTITY_INSERT [Production].[Product] OFF;
 
 -- Orders. Windows used by the tests: A = 2024-01-01..2024-01-31, B = 2024-02-01..2024-02-29.

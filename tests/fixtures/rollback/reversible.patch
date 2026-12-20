@@ -24,32 +24,32 @@ diff -ruN -x bin -x obj a/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql b/DwhDem
 diff -ruN -x bin -x obj a/DwhDemo/Tables/dw/DimProduct.sql b/DwhDemo/Tables/dw/DimProduct.sql
 --- a/DwhDemo/Tables/dw/DimProduct.sql
 +++ b/DwhDemo/Tables/dw/DimProduct.sql
-@@ -17,6 +17,7 @@
-     [ProductLine]            NCHAR (2)     NULL,
-     [Class]                  NCHAR (2)     NULL,
-     [Style]                  NCHAR (2)     NULL,
-+    [Size]                   NVARCHAR (5)  NULL,
+@@ -20,6 +20,7 @@
+     [Size]                   NVARCHAR (5)  NULL,
+     [Weight]                 DECIMAL (5, 2) NULL,
+     [WeightUnitMeasureCode]  NCHAR (3)     NULL,
++    [Grade]                  NVARCHAR (5)  NULL,
      [ProductSubcategoryBK]   INT           NULL,
      [ProductSubcategoryName] NVARCHAR (50) NULL,
      [ProductCategoryKey]     INT           NOT NULL,
 diff -ruN -x bin -x obj a/DwhDemo/Views/dw/vInternetSales.sql b/DwhDemo/Views/dw/vInternetSales.sql
 --- a/DwhDemo/Views/dw/vInternetSales.sql
 +++ b/DwhDemo/Views/dw/vInternetSales.sql
-@@ -10,6 +10,7 @@
-     p.[ProductBK],
-     p.[ProductNumber],
-     p.[ProductName],
-+    p.[Size]                   AS [ProductSize],
+@@ -13,6 +13,7 @@
+     p.[Size]                   AS [ProductSize],
+     p.[Weight]                 AS [ProductWeight],
+     p.[WeightUnitMeasureCode],
++    p.[Grade]                  AS [ProductGrade],
      p.[ProductSubcategoryName],
      c.[ProductCategoryName],
      f.[CustomerBK],
-diff -ruN -x bin -x obj a/DwhDemo/Views/dw/vProductSize.sql b/DwhDemo/Views/dw/vProductSize.sql
---- a/DwhDemo/Views/dw/vProductSize.sql
-+++ b/DwhDemo/Views/dw/vProductSize.sql
+diff -ruN -x bin -x obj a/DwhDemo/Views/dw/vProductGrade.sql b/DwhDemo/Views/dw/vProductGrade.sql
+--- a/DwhDemo/Views/dw/vProductGrade.sql
++++ b/DwhDemo/Views/dw/vProductGrade.sql
 @@ -0,0 +1,6 @@
 +-- Rollback-test candidate only (tests/fixtures/rollback/reversible.patch): new object.
-+CREATE VIEW [dw].[vProductSize]
++CREATE VIEW [dw].[vProductGrade]
 +AS
-+SELECT p.[ProductBK], p.[ProductName], p.[Size]
++SELECT p.[ProductBK], p.[ProductName], p.[Grade]
 +FROM [dw].[DimProduct] AS p
 +WHERE p.[IsCurrent] = 1;

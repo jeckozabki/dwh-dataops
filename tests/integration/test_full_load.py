@@ -90,6 +90,27 @@ def test_product_without_subcategory_maps_to_unknown_category(loaded_db: Setting
     assert dwh.scalar("SELECT ProductCategoryKey FROM dw.DimProduct WHERE ProductBK = 4") == -1
 
 
+def test_product_size_and_weight(loaded_db: Settings, dwh: Db) -> None:
+    """Size, Weight and WeightUnitMeasureCode flow from the source (values in source_seed.sql)."""
+    rows = dwh.rows(
+        "SELECT ProductBK, Size, Weight, WeightUnitMeasureCode FROM dw.DimProduct "
+        "WHERE IsCurrent = 1 AND ProductBK IN (714, 749, 771, 870) ORDER BY ProductBK"
+    )
+    got = [(bk, size, None if w is None else dec(w), unit) for bk, size, w, unit in rows]
+    assert got == [
+        (714, "M", None, None),
+        (749, "62", dec("15.00"), "LB "),  # NCHAR(3) keeps its padding
+        (771, "38", dec("20.35"), "LB "),
+        (870, None, None, None),
+    ]
+    # The reporting view exposes them per sales line.
+    view = dwh.rows(
+        "SELECT DISTINCT ProductBK, ProductSize, ProductWeight FROM dw.vInternetSales "
+        "WHERE ProductBK = 771"
+    )
+    assert [(bk, size, dec(w)) for bk, size, w in view] == [(771, "38", dec("20.35"))]
+
+
 def test_line_numbers_follow_detail_order(loaded_db: Settings, dwh: Db) -> None:
     rows = dwh.rows(
         "SELECT SalesOrderDetailID, SalesOrderLineNumber FROM dw.FactInternetSales WHERE "

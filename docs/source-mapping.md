@@ -48,9 +48,10 @@ Only the columns marked **used** feed the warehouse. Types are as reported by `s
 | SafetyStockLevel, ReorderPoint | smallint | NOT NULL | | |
 | StandardCost | money | NOT NULL | ✅ | **SCD2** |
 | ListPrice | money | NOT NULL | ✅ | **SCD2** |
-| Size | nvarchar(5) | NULL | ⏳ | reserved for the M10 demo feature |
-| SizeUnitMeasureCode, WeightUnitMeasureCode | nchar(3) | NULL | | |
-| Weight | decimal(8,2) | NULL | ⏳ | reserved for the M10 demo feature |
+| Size | nvarchar(5) | NULL | ✅ | SCD1; `dw.vInternetSales.ProductSize` |
+| SizeUnitMeasureCode | nchar(3) | NULL | | |
+| WeightUnitMeasureCode | nchar(3) | NULL | ✅ | SCD1; `G` or `LB` |
+| Weight | decimal(8,2) | NULL | ✅ | SCD1; `dw.vInternetSales.ProductWeight`; 205 products have a weight, up to 1050.00 (G) |
 | DaysToManufacture | int | NOT NULL | | |
 | ProductLine, Class, Style | nchar(2) | NULL | ✅ | SCD1 |
 | ProductSubcategoryID | int | NULL | ✅ | **SCD2**, as is the derived category; 209 products have NULL |
