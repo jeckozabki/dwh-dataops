@@ -1,0 +1,134 @@
+# Architecture
+
+A small but complete DataOps setup for a SQL Server 2022 data warehouse: the warehouse schema is a SQL Database Project, the ETL is T-SQL orchestrated by Python, every change goes through tests and GitLab CI, and UAT is deployed by a manually approved pipeline job that generates a rollback script for every deployment. Requirements: [PROJECT_BRIEF.md](../PROJECT_BRIEF.md). Design decisions: [adr/](adr/).
+
+## 1. Overview
+
+```mermaid
+flowchart LR
+    subgraph Source["AdventureWorks2022 (read-only sample)"]
+        P[Production.Product / Subcategory / Category]
+        S[Sales.SalesOrderHeader / Detail]
+    end
+    subgraph DwhDemo["DwhDemo (SQL Database Project → dacpac)"]
+        STG[stg.*<br/>landing copies]
+        DW[dw.Dim* / dw.FactInternetSales]
+        ETL[etl.Batch / BatchStep]
+        DQ[dq.CheckResult]
+        DEP[deploy.DeploymentHistory]
+    end
+    R[dwh-etl<br/>Python runner] -- "EXEC etl.usp_* in order" --> STG
+    Source -- "cross-database SELECT<br/>[$(SourceDatabase)]" --> STG
+    STG --> DW
+    R -- "EXEC dq.usp_RunChecks" --> DQ
+    R -. "batch id, status, row counts" .-> ETL
+```
+
+| Component | Where | Technology |
+|---|---|---|
+| Warehouse schema, ETL and DQ procedures | `src/sql/DwhDemo` | SQL Database Project (Microsoft.Build.Sql 2.4.0, Sql160) → `DwhDemo.dacpac` |
+| Source model for compilation and CI | `src/sql/AdventureWorksSource` | A stub project with the AdventureWorks objects the ETL reads, generated from the restored database |
+| ETL orchestration | `src/python/dwh_etl` | Python 3.13, `mssql-python`; CLI `dwh-etl run / dq / status` |
+| Environments | `docker/compose.yaml` | SQL Server 2022 CU28 containers: dev, UAT, test (disposable); GitLab runner |
+| Tests | `tests/` | pytest (unit, integration, DQ, smoke, deploy), sqlfluff, ruff, mypy |
+| CI/CD | `.gitlab-ci.yml` | gitlab.com shared runners plus one local runner for UAT |
+| Deployment and recovery | `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/deploytool.py` | SqlPackage 170.5.96 (local .NET tool) |
+
+## 2. Environments
+
+| Environment | Instance | Data | Deployed by | Purpose |
+|---|---|---|---|---|
+| dev | `sqlserver-dev`, `127.0.0.1:14330` | AdventureWorks2022, AdventureWorksDW2022 (reference) | `make publish-dev` | Development and exploration |
+| test | `sqlserver-test`, `127.0.0.1:14332`, no volumes | Fixture source `AwFixture` (stub dacpac + `tests/fixtures/source_seed.sql`) | `scripts/deploy-test-dbs.sh` | `make test`; created and removed on each run |
+| CI | `mssql` service container of the integration job | The same fixtures | The same script | Merge request and branch pipelines |
+| UAT | `sqlserver-uat`, `127.0.0.1:14331`, network `dwh-uat` | AdventureWorks2022 | The manual `deploy-uat` job on `develop` | Acceptance; long-lived, with deployment history |
+| production | not part of the demo | | A person, from a release package | Never deployed by CI |
+
+The Microsoft sample databases are restored from checksum-verified backups and set to `READ_ONLY`. Nothing in the project writes to them.
+
+## 3. Warehouse model
+
+- **`dw.DimDate`**: generated for the dates the facts need (keys `yyyymmdd`).
+- **`dw.DimProductCategory`**: category grain, with unknown member `-1`.
+- **`dw.DimProduct`**: product grain, **SCD Type 2** on list price, standard cost and subcategory or category (`ValidFrom` / `ValidTo` / `IsCurrent`, one open version per business key), and Type 1 on cosmetic attributes such as name and color. Unknown member `-1`.
+- **`dw.FactInternetSales`**: one row per `SalesOrderID` + `SalesOrderDetailID`, for online orders only (`OnlineOrderFlag = 1`). It resolves the product version that was valid on the order date, and order, due and ship date keys.
+- **`dw.vInternetSales`**: a reporting view over the fact table and its dimensions.
+
+Conventions:
+- Surrogate keys are `<Entity>Key INT IDENTITY` and business keys are `<Entity>BK`.
+- Constraints are named explicitly (`PK_`, `FK_`, `UX_`, `IX_`, `CK_`, `DF_`).
+- CHECK constraints are written in the form SQL Server stores them, so publishing is idempotent.
+
+Source-to-target mapping: [source-mapping.md](source-mapping.md).
+
+## 4. ETL
+
+`dwh-etl run --from D1 --to D2` runs one **batch** over an order-date window:
+
+1. `etl.usp_StartBatch` opens an `etl.Batch` row. A filtered unique index allows only one running batch at a time.
+2. Steps, each recorded in `etl.BatchStep` with status, timestamps and rows inserted, updated or deleted:
+   - `usp_StageSource`: reloads `stg.*` from the source. It uses DELETE, not TRUNCATE, so the ETL role needs no ALTER permission.
+   - `usp_LoadDimDate`
+   - `usp_LoadDimProductCategory`
+   - `usp_LoadDimProduct` (SCD1/SCD2)
+   - `usp_LoadFactInternetSales`: delete and insert for the window, in one transaction.
+3. `dq.usp_RunChecks` writes 11 checks to `dq.CheckResult`: duplicate and null business keys, orphan facts, unresolved keys, and reconciliation of row count and sales amount against the source.
+4. `etl.usp_EndBatch` closes the batch.
+
+The runner's exit codes are `0` OK, `1` step failure, `2` data-quality failure, and `3` configuration or connection error.
+
+**Reruns are safe.** A window can be loaded again at any time, and the result is the same: staging is reloaded, the dimensions are merged, and the facts are replaced per window. All procedures use `SET XACT_ABORT ON`, so a failing step rolls back completely and the batch is marked `Failed`.
+
+## 5. Testing
+
+| Layer | What | Where it runs |
+|---|---|---|
+| Lint | ruff, mypy (strict), sqlfluff (T-SQL) | `make test`, CI `lint` |
+| Unit | Runner logic, configuration, CLI, exit codes (coverage ≥ 85%) | `make test`, CI `unit` |
+| Build | Both SQL projects; warnings are errors | `make build`, CI `build` |
+| Integration | Full load against hand-computed expected totals; reruns; SCD2; failure recovery; guards; live CLI | test container, CI `integration` |
+| Data quality | Each defect injected and detected (negative tests) | the same |
+| Smoke | Read-only checks after a deployment, plus DQ on the last loaded window | test, CI, and every UAT deployment |
+| Deploy | `deploy.sh` and `rollback.sh` round trips: reversible changes, irreversible changes blocked, drift, role permissions, baseline | test container, CI |
+
+Expected totals (`tests/fixtures/expected_totals.json`) are worked out by hand from the seed data and never regenerated from ETL output. Database test helpers refuse any server that hosts AdventureWorks.
+
+## 6. CI/CD
+
+```mermaid
+flowchart LR
+    MR[Merge request<br/>feature/* → develop] --> V[validate<br/>lint · unit · secret detection]
+    V --> B[build<br/>dacpacs]
+    B --> T[test<br/>integration on mssql service]
+    T -. develop only, manual .-> U[uat<br/>deploy-uat · etl-uat · rollback-uat]
+    TAG[tag vX.Y.Z on main] --> PKG[package<br/>release-package]
+```
+
+- **Shared runners** run validate, build, test and package.
+- **UAT jobs** run on a **local runner**: a container with the docker executor, project-locked, protected branches only, tag `uat-local`. Their jobs join the `dwh-uat` network and mount the deployment archive volume.
+- **Release packages** contain the dacpac, a forward script and report, and a rollback script, all generated offline against the previous tag. Nothing is deployed to production.
+- **Branching:** feature branches are merged into `develop`, which is the integration branch and the source of UAT deployments. `develop` is merged into `main` for releases, and release tags `vX.Y.Z` are set on `main`.
+
+## 7. Deployment and recovery
+
+Every UAT deployment runs `scripts/deploy.sh uat`:
+
+1. Verify the target server.
+2. Drift check against the archived dacpac of the current version, including role permissions.
+3. Deploy report and forward script.
+4. Classification: an irreversible change is blocked with exit 4 unless approved.
+5. **Generate the rollback script**: the new dacpac compared offline with the previous one.
+6. Publish.
+7. Verify the target now equals the dacpac exactly.
+8. Smoke tests.
+9. Record the deployment in `deploy.DeploymentHistory`, and keep its archive in the `dwh-uat-deployments` volume.
+
+Recovery means applying that rollback script (`rollback-uat`, which needs human confirmation), not restoring a backup. Details: [deployment-runbook.md](deployment-runbook.md) and [ADR 0003](adr/0003-rollback-scripts-not-backups.md).
+
+## 8. Security
+
+- No credentials in the repository. Local passwords are generated into `docker/.env` (gitignored, mode 600). CI and UAT secrets are masked and hidden GitLab variables; the UAT ones are also protected.
+- The pipeline never uses SA. It uses `dwh_deployer` (`db_owner` of DwhDemo) and `dwh_etl` (`etl_executor` + `dw_reader`). Both have read-only server-level grants to read the source ([ADR 0005](adr/0005-dedicated-logins.md)).
+- The UAT runner is locked to the project and limited to protected branches and the pinned CI image. Its token is kept in a Docker volume and never printed.
+- Images and tools are pinned: SQL Server and the CI image by digest, uv by version and SHA-256, SqlPackage, the .NET SDK, and Python packages through `uv.lock`.
+- GitLab secret detection runs on every pipeline. Backups, `.env` files and dacpacs are gitignored.

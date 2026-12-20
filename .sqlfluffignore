@@ -9,4 +9,4 @@ artifacts/
 .cache/
 # Deployment archives and release packages hold generated SqlPackage scripts (gitignored)
 .data/
-release/
+/release/
