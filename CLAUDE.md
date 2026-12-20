@@ -1,0 +1,71 @@
+# CLAUDE.md — working rules for this repository
+
+Personal learning project: SQL Server 2022 DWH DataOps demonstrator. Requirements live in
+`PROJECT_BRIEF.md`; read it before any significant task.
+
+## Hard rules
+- Never access corporate databases, repositories, credentials or systems. Only the local
+  Docker SQL Server instances of this project and public AdventureWorks sample data.
+- Never commit passwords, tokens, `.env` files, database backups (`*.bak`), or personal data.
+- Never push, merge, tag, or deploy without explicit approval from the user in the current conversation.
+- Never run destructive database operations (drop, publish with data loss, applying a rollback
+  script, UAT deployments) without explicit human approval.
+- Never modify the AdventureWorks / AdventureWorksDW sample databases.
+- Never claim tests or builds passed unless they were executed in this session; report output.
+- Never suppress SQL build errors or delete objects just to make a build pass.
+- Do not introduce Kubernetes, Airflow, cloud infrastructure or other platforms.
+
+## Workflow for each significant task
+Inspect → identify dependencies → explain plan → define acceptance criteria → identify risks →
+implement in small increments → run build/tests → fix → review `git diff` → report done/remaining.
+
+## Skills (`.claude/skills/`)
+`sql-change` (SQL project changes), `run-etl` (ETL runs and diagnosis), `deploy-uat` (branch → MR →
+CI → UAT, with approval gates), `recover-uat` (rollback vs fix-forward, rollback-uat), `release`
+(develop → main, tag, release package). Architecture: `docs/architecture.md`, decisions in `docs/adr/`.
+
+## Branching
+`main` = release baseline, `develop` = integration (UAT deploys from here),
+`feature/*` from `develop`, MRs target `develop`, release tags `vX.Y.Z` on `main`.
+
+## Toolchain (all pinned, nothing global)
+- .NET SDK 10 LTS via `global.json`; `Microsoft.Build.Sql` SDK version pinned there too.
+- SqlPackage: .NET local tool in `dotnet-tools.json` → `dotnet sqlpackage ...`
+  (pinned to 170.5.96; 170.6.x needs a newer .NET 10 runtime than the dev machine has).
+- Python 3.13 (uv-managed, `python-preference = only-managed`), deps in `pyproject.toml` / `uv.lock`.
+  Run everything via `uv run ...`. DB driver: `mssql-python`.
+- Entry point for all tasks: `make help`.
+
+## Key design decisions
+- UAT = long-lived `sqlserver-uat` container; deployed by a manual GitLab job on a local,
+  project-locked runner (tag `uat-local`) from `develop` only.
+- CI uses deterministic AdventureWorks-shaped fixtures (stub source project + seed data);
+  full AdventureWorks2022 is used locally and in UAT.
+- `dw.DimProduct` is SCD Type 2 for price/cost/category attributes, Type 1 for cosmetic ones.
+- Publishing must be idempotent (`scripts/publish.sh dev --assert-no-changes` after a publish).
+  Write CHECK constraints in the form SQL Server stores them: `IN ('a','b')` must be written as
+  `[c] = 'b' OR [c] = 'a'` (reversed), or every publish drops/re-creates the constraint.
+- ETL procedures use `SET XACT_ABORT ON`: an error inside them dooms any caller transaction, so
+  error-path tests cannot run inside an outer transaction. In pytest: defects that do *not* raise
+  are injected and rolled back on a non-autocommit connection (tests/dq); anything that raises runs
+  on autocommit connections with the `clean_db` fixture (tests/integration).
+- Tests: `make test` (lint, unit, then DB suites on the disposable `sqlserver-test` container with
+  AwFixture fixtures). Expected totals in tests/fixtures/expected_totals.json are hand-computed;
+  never regenerate them from ETL output. DB test helpers refuse servers hosting AdventureWorks.
+- Recovery = per-deployment rollback scripts, not backups (brief §10, docs/deployment-runbook.md).
+  `scripts/deploy.sh` blocks irreversible changes (exit 4) and refuses drift; `scripts/rollback.sh`
+  needs `--confirm` plus the typed database name. Keep schema changes reversible
+  (expand/migrate/contract); never edit an archived rollback script (its SHA-256 is recorded).
+- UAT ops: manual `deploy-uat` / `etl-uat` / `rollback-uat` jobs on the local runner (container,
+  docker executor, tag `uat-local`, protected refs only). Logins `dwh_deployer` / `dwh_etl`, never
+  SA. Archive in volume `dwh-uat-deployments`. Never print the runner token (`gitlab-runner list`
+  shows it). Running a UAT job needs explicit approval, like any UAT deployment.
+- Role permissions are compared by the deploy scripts themselves (`role_permission_revokes`):
+  never pass `DropPermissionsNotInSource=True` against a live database (it revokes the users' CONNECT);
+  it is used only for offline dacpac-vs-dacpac scripts (rollback, release package).
+- CI: `.gitlab-ci.yml` (MRs, develop/main, `vX.Y.Z` tags). The integration job runs
+  `scripts/run-db-suites.sh`, the same script as `make test`. Keep the two in step; images are pinned by digest.
+- SQL lint: `make lint-sql` (sqlfluff, `.sqlfluff`). Do not add rule exclusions or `noqa`
+  without a written reason.
+- Conventions: surrogate keys `<Entity>Key INT IDENTITY`, business keys `<Entity>BK`,
+  unknown member `-1`, explicitly named constraints (`PK_`, `FK_`, `UX_`, `IX_`, `CK_`, `DF_`).

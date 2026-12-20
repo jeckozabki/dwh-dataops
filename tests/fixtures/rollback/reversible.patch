@@ -1,0 +1,55 @@
+diff -ruN -x bin -x obj a/DwhDemo/Security/Permissions.sql b/DwhDemo/Security/Permissions.sql
+--- a/DwhDemo/Security/Permissions.sql
++++ b/DwhDemo/Security/Permissions.sql
+@@ -12,5 +12,6 @@
+ GO
+ GRANT SELECT ON SCHEMA::[dw] TO [dw_reader];
+ GO
+-GRANT SELECT ON SCHEMA::[dq] TO [dw_reader];
++-- (candidate) readers lose dq and gain stg: exercises permission revoke and re-grant
++GRANT SELECT ON SCHEMA::[stg] TO [dw_reader];
+ GO
+diff -ruN -x bin -x obj a/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql b/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql
+--- a/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql
++++ b/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql
+@@ -21,7 +21,7 @@
+ 
+     IF @@ROWCOUNT = 0
+     BEGIN
+-        DECLARE @Msg NVARCHAR (200) = CONCAT(N'Batch ', @BatchId, N' does not exist or is not Running.');
++        DECLARE @Msg NVARCHAR (200) = CONCAT(N'Batch ', @BatchId, N' does not exist or is not Running (candidate).');
+         THROW 50004, @Msg, 1;
+     END;
+ END;
+diff -ruN -x bin -x obj a/DwhDemo/Tables/dw/DimProduct.sql b/DwhDemo/Tables/dw/DimProduct.sql
+--- a/DwhDemo/Tables/dw/DimProduct.sql
++++ b/DwhDemo/Tables/dw/DimProduct.sql
+@@ -20,6 +20,7 @@
+     [Size]                   NVARCHAR (5)  NULL,
+     [Weight]                 DECIMAL (8, 2) NULL,   -- same precision as the source (max 1050.00 in AdventureWorks)
+     [WeightUnitMeasureCode]  NCHAR (3)     NULL,
++    [Grade]                  NVARCHAR (5)  NULL,
+     [ProductSubcategoryBK]   INT           NULL,
+     [ProductSubcategoryName] NVARCHAR (50) NULL,
+     [ProductCategoryKey]     INT           NOT NULL,
+diff -ruN -x bin -x obj a/DwhDemo/Views/dw/vInternetSales.sql b/DwhDemo/Views/dw/vInternetSales.sql
+--- a/DwhDemo/Views/dw/vInternetSales.sql
++++ b/DwhDemo/Views/dw/vInternetSales.sql
+@@ -13,6 +13,7 @@
+     p.[Size]                   AS [ProductSize],
+     p.[Weight]                 AS [ProductWeight],
+     p.[WeightUnitMeasureCode],
++    p.[Grade]                  AS [ProductGrade],
+     p.[ProductSubcategoryName],
+     c.[ProductCategoryName],
+     f.[CustomerBK],
+diff -ruN -x bin -x obj a/DwhDemo/Views/dw/vProductGrade.sql b/DwhDemo/Views/dw/vProductGrade.sql
+--- a/DwhDemo/Views/dw/vProductGrade.sql
++++ b/DwhDemo/Views/dw/vProductGrade.sql
+@@ -0,0 +1,6 @@
++-- Rollback-test candidate only (tests/fixtures/rollback/reversible.patch): new object.
++CREATE VIEW [dw].[vProductGrade]
++AS
++SELECT p.[ProductBK], p.[ProductName], p.[Grade]
++FROM [dw].[DimProduct] AS p
++WHERE p.[IsCurrent] = 1;

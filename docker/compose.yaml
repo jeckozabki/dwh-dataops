@@ -1,0 +1,126 @@
+# Local SQL Server 2022 environments for the DwhDemo project.
+# Secrets come from docker/.env (gitignored), created by scripts/init-env.sh.
+name: dwh
+
+x-mssql: &mssql
+  image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04}
+  restart: unless-stopped
+  mem_limit: 4g
+  healthcheck:
+    # Password is read from the container's own environment; it never appears in compose output.
+    test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -b -Q 'SELECT 1' >/dev/null"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 30s
+
+services:
+  # One-shot: named volumes are created root-owned; SQL Server runs as uid 10001 (mssql)
+  # and must be able to write backups. Uses the same image, so nothing extra is pulled.
+  volume-perms:
+    image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04}
+    user: root
+    entrypoint: ["chown", "10001:10001", "/backup/dev", "/backup/uat"]
+    volumes:
+      - mssql-dev-backup:/backup/dev
+      - mssql-uat-backup:/backup/uat
+    restart: "no"
+
+  sqlserver-dev:
+    <<: *mssql
+    container_name: dwh-sqlserver-dev
+    depends_on:
+      volume-perms:
+        condition: service_completed_successfully
+    hostname: sqlserver-dev
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_DEV_SA_PASSWORD:?run scripts/init-env.sh}
+    ports:
+      - "127.0.0.1:${MSSQL_DEV_PORT:-14330}:1433"
+    volumes:
+      - mssql-dev-data:/var/opt/mssql
+      - mssql-dev-backup:/var/opt/mssql/backup
+      - type: bind
+        source: ../.data/samples
+        target: /var/opt/mssql/samples
+        read_only: true
+        bind:
+          create_host_path: false
+
+  sqlserver-uat:
+    <<: *mssql
+    container_name: dwh-sqlserver-uat
+    depends_on:
+      volume-perms:
+        condition: service_completed_successfully
+    hostname: sqlserver-uat
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_UAT_SA_PASSWORD:?run scripts/init-env.sh}
+    ports:
+      - "127.0.0.1:${MSSQL_UAT_PORT:-14331}:1433"
+    networks:
+      - default
+      - dwh-uat
+    volumes:
+      - mssql-uat-data:/var/opt/mssql
+      - mssql-uat-backup:/var/opt/mssql/backup
+      - type: bind
+        source: ../.data/samples
+        target: /var/opt/mssql/samples
+        read_only: true
+        bind:
+          create_host_path: false
+
+  # Ephemeral instance for automated tests (make test): opt-in profile, no volumes, so
+  # `docker compose rm -sfv` leaves nothing behind. Mirrors the CI service container.
+  sqlserver-test:
+    <<: *mssql
+    profiles: [test]
+    container_name: dwh-sqlserver-test
+    hostname: sqlserver-test
+    restart: "no"
+    mem_limit: 2g
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      # Not ":?": an older docker/.env without this key must not break `make up`.
+      MSSQL_SA_PASSWORD: ${MSSQL_TEST_SA_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${MSSQL_TEST_PORT:-14332}:1433"
+
+  # Local GitLab runner for the manual UAT jobs (M9). Opt-in profile "runner"; managed by
+  # scripts/runner.sh. Docker executor: jobs run in the pinned CI image, attached to the dwh-uat
+  # network (to reach sqlserver-uat) with the UAT deployment archive volume at /deployments.
+  # The Docker socket mount gives the runner root-equivalent access to this host's Docker: it is
+  # locked to this project, takes protected branches only and only jobs tagged uat-local.
+  gitlab-runner:
+    image: gitlab/gitlab-runner:alpine-v19.6.1@sha256:36b7195e25d9d80838dcb1f78e672d57f882fc5054d5ca148c903ec6f3bb9691
+    container_name: dwh-gitlab-runner
+    profiles: [runner]
+    restart: unless-stopped
+    volumes:
+      - runner-config:/etc/gitlab-runner
+      - uat-deployments:/deployments
+      - /var/run/docker.sock:/var/run/docker.sock
+
+networks:
+  # Pre-created by scripts/up.sh; the local GitLab runner (M9) attaches to it to reach UAT.
+  dwh-uat:
+    external: true
+
+volumes:
+  mssql-dev-data:
+  mssql-dev-backup:
+  mssql-uat-data:
+  mssql-uat-backup:
+  # Runner configuration, including its authentication token (never in the repository).
+  runner-config:
+    name: dwh-runner-config
+  # UAT deployment archive (dacpacs, reports, rollback scripts): rollbacks need it. Fixed name,
+  # because the runner mounts it into job containers by name.
+  uat-deployments:
+    name: dwh-uat-deployments

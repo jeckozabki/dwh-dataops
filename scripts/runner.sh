@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# Local GitLab runner for the manual UAT jobs (M9). See docs/deployment-runbook.md §8.
+#
+#   scripts/runner.sh up                 start the runner container (compose profile "runner")
+#   scripts/runner.sh register           create a project runner on GitLab (locked, protected refs
+#                                        only, tag uat-local) and register this container with it
+#   scripts/runner.sh status             container, local registration and GitLab-side status
+#   scripts/runner.sh ci-variables       copy the UAT login passwords from docker/.env into
+#                                        protected, masked, hidden CI/CD variables
+#   scripts/runner.sh protect-develop    protect the develop branch (Maintainers push/merge)
+#   scripts/runner.sh migrate-archive    copy a local UAT archive (.data/deployments/uat) into the
+#                                        runner's archive volume (existing entries are kept)
+#   scripts/runner.sh archive [REF]      list the archive volume, or export one deployment to
+#                                        .data/uat-archive-export/<REF> for reading
+#   scripts/runner.sh down               stop the runner (registration is kept)
+#   scripts/runner.sh unregister --confirm   remove the runner from GitLab and from this container
+#
+# Tokens and passwords are never printed or written to the repository. The runner token lives in
+# the dwh-runner-config volume only. Needs: docker, glab (logged in to gitlab.com).
+source "$(dirname "$0")/lib.sh"
+
+CTR=dwh-gitlab-runner
+ARCHIVE_VOLUME=dwh-uat-deployments
+RUNNER_TAG=uat-local
+RUNNER_DESC="dwh-dataops local UAT runner (docker executor)"
+GITLAB_URL=https://gitlab.com
+
+ci_image() {   # single source of truth: the pinned job image in .gitlab-ci.yml
+    local img
+    img="$(sed -nE 's/^  CI_IMAGE: (.+)$/\1/p' "$REPO_ROOT/.gitlab-ci.yml")"
+    [[ -n "$img" ]] || die "CI_IMAGE not found in .gitlab-ci.yml"
+    printf '%s\n' "$img"
+}
+runner_image() { sed -nE 's/^    image: (gitlab\/gitlab-runner:.+)$/\1/p' "$COMPOSE_FILE"; }
+project_id() { glab api projects/:id | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])'; }
+running() { [[ "$(docker inspect -f '{{.State.Running}}' "$CTR" 2>/dev/null)" == "true" ]]; }
+# Never use `gitlab-runner list`: it prints the runner token. Read the config without token lines.
+registered() { running && docker exec "$CTR" grep -qE '^\s*id = [0-9]+' /etc/gitlab-runner/config.toml 2>/dev/null; }
+show_config() {
+    docker exec "$CTR" sh -c "grep -E '^\s*(name|id|executor|image|network_mode|volumes|allowed_[a-z_]+|privileged|pull_policy|limit|concurrent) =' /etc/gitlab-runner/config.toml" \
+        | grep -viE 'token' | sed 's/^ */  /'
+}
+runner_id() {   # id of this project's runner with our description, if any
+    glab api "projects/:id/runners?type=project_type" | python3 -c '
+import json, sys
+ids = [r["id"] for r in json.load(sys.stdin) if r.get("description") == sys.argv[1]]
+print(ids[0] if ids else "")' "$RUNNER_DESC"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+up)
+    docker network inspect dwh-uat >/dev/null 2>&1 || die "network dwh-uat missing: run make up first"
+    compose --profile runner up -d gitlab-runner
+    log "runner container $CTR started$(registered && echo ' (registered)' || echo '; next: scripts/runner.sh register')"
+    ;;
+
+register)
+    running || die "runner container not running: scripts/runner.sh up"
+    if registered; then log "already registered:"; show_config; exit 0; fi
+    [[ -z "$(runner_id)" ]] || die "GitLab already has a runner '$RUNNER_DESC' for this project; run 'scripts/runner.sh unregister --confirm' first"
+    image="$(ci_image)"
+    log "creating a project runner on GitLab: locked, protected refs only, tag $RUNNER_TAG"
+    resp="$(glab api --method POST user/runners \
+        -f runner_type=project_type -f project_id="$(project_id)" \
+        -f description="$RUNNER_DESC" -f tag_list="$RUNNER_TAG" -f run_untagged=false \
+        -f locked=true -f access_level=ref_protected -f maximum_timeout=3600)"
+    CI_SERVER_TOKEN="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<<"$resp")"
+    unset resp
+    export CI_SERVER_TOKEN CI_SERVER_URL="$GITLAB_URL"
+    # --docker-allowed-services: an allowlist entry that matches nothing, so jobs cannot start
+    # service containers on this host (an empty list would allow any).
+    docker exec -e CI_SERVER_TOKEN -e CI_SERVER_URL "$CTR" gitlab-runner register --non-interactive \
+        --name "$RUNNER_DESC" --executor docker \
+        --docker-image "$image" \
+        --docker-allowed-images 'mcr.microsoft.com/dotnet/sdk:*' \
+        --docker-allowed-services 'no-services.invalid/none' \
+        --docker-allowed-pull-policies if-not-present \
+        --docker-pull-policy if-not-present \
+        --docker-network-mode dwh-uat \
+        --docker-volumes "$ARCHIVE_VOLUME:/deployments" \
+        --docker-privileged=false \
+        --limit 1 >/dev/null
+    unset CI_SERVER_TOKEN
+    docker exec "$CTR" gitlab-runner verify 2>&1 | grep -oE "Verifying runner\.\.\. is (alive|valid)|ERROR.*" | head -1 || true
+    log "registered; jobs run in $image on network dwh-uat with $ARCHIVE_VOLUME at /deployments"
+    ;;
+
+status)
+    if running; then log "container $CTR running"; else log "container $CTR not running"; fi
+    if registered; then show_config; fi
+    id="$(runner_id)"
+    if [[ -n "$id" ]]; then
+        glab api "runners/$id" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+keys = ("id", "status", "locked", "access_level", "run_untagged", "tag_list")
+print("  gitlab:", " ".join(f"{k}={r.get(k)}" for k in keys))'
+    else
+        log "no runner '$RUNNER_DESC' registered on GitLab"
+    fi
+    ;;
+
+ci-variables)
+    for pair in UAT_DEPLOYER_PASSWORD:MSSQL_UAT_DEPLOYER_PASSWORD UAT_ETL_PASSWORD:MSSQL_UAT_ETL_PASSWORD; do
+        var="${pair%%:*}"; key="${pair#*:}"
+        value="$(env_value "$key")"
+        [[ -n "$value" ]] || die "$key missing in docker/.env (run scripts/init-env.sh)"
+        if glab variable get "$var" >/dev/null 2>&1; then
+            # A hidden variable cannot be read back; updating its value keeps its flags.
+            printf %s "$value" | glab variable update "$var" --masked --protected >/dev/null
+            log "updated CI/CD variable $var (protected, masked)"
+        else
+            printf %s "$value" | glab variable set "$var" --masked --hidden --protected \
+                --description "Password of the UAT SQL login for $var (scripts/sql-logins.sh); develop only" >/dev/null
+            log "created CI/CD variable $var (protected, masked, hidden)"
+        fi
+    done
+    ;;
+
+protect-develop)
+    if glab api projects/:id/protected_branches/develop >/dev/null 2>&1; then
+        log "develop is already protected"
+    else
+        glab api --method POST projects/:id/protected_branches -f name=develop \
+            -f push_access_level=40 -f merge_access_level=40 -f allow_force_push=false >/dev/null
+        log "develop protected: push and merge by Maintainers, no force push"
+    fi
+    ;;
+
+migrate-archive)
+    src="$REPO_ROOT/.data/deployments/uat"
+    [[ -d "$src" ]] || die "no local UAT archive in ${src#"$REPO_ROOT"/}"
+    docker volume inspect "$ARCHIVE_VOLUME" >/dev/null 2>&1 || die "volume $ARCHIVE_VOLUME missing: scripts/runner.sh up"
+    docker run --rm --entrypoint sh -v "$ARCHIVE_VOLUME:/deployments" -v "$src:/src:ro" "$(runner_image)" \
+        -c 'mkdir -p /deployments/uat
+            for d in /src/*/; do n="$(basename "$d")"
+                if [ -e "/deployments/uat/$n" ]; then echo "  kept   $n"; else cp -a "$d" "/deployments/uat/$n" && echo "  copied $n"; fi
+            done'
+    log "local UAT archive copied into $ARCHIVE_VOLUME (existing entries untouched)"
+    ;;
+
+archive)
+    ref="${1:-}"
+    if [[ -z "$ref" ]]; then
+        docker run --rm --entrypoint sh -v "$ARCHIVE_VOLUME:/deployments:ro" "$(runner_image)" \
+            -c 'ls -1 /deployments/uat 2>/dev/null || echo "(empty)"'
+    else
+        [[ "$ref" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid ref: $ref"
+        out="$REPO_ROOT/.data/uat-archive-export"; mkdir -p "$out"
+        docker run --rm --entrypoint sh -v "$ARCHIVE_VOLUME:/deployments:ro" -v "$out:/out" "$(runner_image)" \
+            -c "test -d /deployments/uat/$ref && cp -a /deployments/uat/$ref /out/ && chown -R $(id -u):$(id -g) /out/$ref"
+        log "exported to ${out#"$REPO_ROOT"/}/$ref"
+    fi
+    ;;
+
+down)
+    compose --profile runner stop gitlab-runner
+    ;;
+
+unregister)
+    [[ "${1:-}" == "--confirm" ]] || die "this deletes the runner on GitLab; re-run with --confirm"
+    id="$(runner_id)"
+    if [[ -n "$id" ]]; then glab api --method DELETE "runners/$id" >/dev/null; log "runner $id deleted on GitLab"; fi
+    if running; then
+        # Drops every configured runner that GitLab no longer knows (the one just deleted).
+        docker exec "$CTR" gitlab-runner verify --delete >/dev/null 2>&1 || true
+        registered && die "local registration still present in the runner's config.toml"
+    fi
+    log "local registration removed"
+    ;;
+
+*)
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+    ;;
+esac

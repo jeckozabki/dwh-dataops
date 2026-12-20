@@ -1,0 +1,46 @@
+# --- Secrets / environment (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+
+# --- Database files (never commit) ---
+*.bak
+*.bacpac
+*.mdf
+*.ldf
+*.ndf
+*.trn
+.data/
+
+# --- Build output ---
+bin/
+obj/
+artifacts/
+*.dacpac
+
+# --- Python ---
+.venv/
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+reports/
+
+# --- Editors / OS ---
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.DS_Store
+
+# --- Claude Code local settings ---
+.claude/settings.local.json
+/release/
