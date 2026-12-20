@@ -2,20 +2,26 @@
 
 A working demonstration of DataOps practices for a Microsoft SQL Server 2022 data warehouse:
 SQL Database Projects (DACPAC), T-SQL ETL, Python orchestration, automated testing,
-GitLab CI/CD with a manually approved UAT deployment, and documented backup/recovery.
+GitLab CI/CD with a manually approved UAT deployment, and recovery through generated,
+tested rollback scripts.
 
 See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for the full requirements.
 
 ## Status
 
-Work in progress. Done: M0 (toolchain pins), M1 (SQL Server dev/UAT containers + AdventureWorks restore),
-M2 (source mapping + AdventureWorksSource stub), M3 (DwhDemo SQL project skeleton + dev publish),
-M4 (warehouse model, T-SQL ETL with batch logging and SCD2, data-quality checks),
-M5 (Python ETL runner `dwh-etl` with exit codes and unit tests),
-M6 (deterministic fixtures, pytest integration/DQ/smoke suites, sqlfluff),
-M7 (UAT deployment with generated, tested rollback scripts),
-M8 (GitLab CI: lint, unit, build, DB suites on a service container, release packages),
-M9 (local GitLab runner, manual UAT deploy/ETL/rollback jobs, dedicated SQL logins).
+All milestones M0–M10 are implemented: toolchain, SQL Server containers and samples, source mapping, the SQL project, warehouse and T-SQL ETL, the Python runner, tests, deployment with rollback scripts, GitLab CI, the local UAT runner and logins, and docs, skills and the demo.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Components, environments, model, ETL, testing, CI/CD, deployment, security |
+| [docs/adr/](docs/adr/) | Architecture decision records |
+| [docs/development-guide.md](docs/development-guide.md) | From clone to a working environment; every `make` target |
+| [docs/deployment-runbook.md](docs/deployment-runbook.md) | UAT deployment, rollback vs fix-forward, runner and logins |
+| [docs/demo-script.md](docs/demo-script.md) | End-to-end demo: feature → CI → UAT → failure → rollback → fix → release |
+| [docs/source-mapping.md](docs/source-mapping.md) | AdventureWorks → warehouse mapping |
+| [CLAUDE.md](CLAUDE.md), [.claude/skills/](.claude/skills/) | Working rules and skills for Claude Code (`sql-change`, `run-etl`, `deploy-uat`, `recover-uat`, `release`) |
 
 ## Prerequisites
 
@@ -41,10 +47,9 @@ make publish-dev # build the DACPAC and publish DwhDemo to dev
 make etl         # run an ETL batch on dev with the Python runner (FROM=/TO= dates)
 make etl-status  # recent batches
 make test        # lint + unit tests + integration/DQ/smoke/deploy tests on a disposable SQL Server
-make deploy-uat  # deploy to UAT with a generated rollback script (see docs/deployment-runbook.md)
+# UAT is deployed by the manual deploy-uat job of a develop pipeline (docs/deployment-runbook.md)
 ```
 
 Full instructions: [docs/development-guide.md](docs/development-guide.md).
 
-Further targets (containers, sample databases, build, ETL, tests, deployment) are added
-milestone by milestone; run `make help` for the current list.
+Run `make help` for all targets.

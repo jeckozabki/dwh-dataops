@@ -19,6 +19,11 @@ Personal learning project: SQL Server 2022 DWH DataOps demonstrator. Requirement
 Inspect → identify dependencies → explain plan → define acceptance criteria → identify risks →
 implement in small increments → run build/tests → fix → review `git diff` → report done/remaining.
 
+## Skills (`.claude/skills/`)
+`sql-change` (SQL project changes), `run-etl` (ETL runs and diagnosis), `deploy-uat` (branch → MR →
+CI → UAT, with approval gates), `recover-uat` (rollback vs fix-forward, rollback-uat), `release`
+(develop → main, tag, release package). Architecture: `docs/architecture.md`, decisions in `docs/adr/`.
+
 ## Branching
 `main` = release baseline, `develop` = integration (UAT deploys from here),
 `feature/*` from `develop`, MRs target `develop`, release tags `vX.Y.Z` on `main`.
