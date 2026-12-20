@@ -23,6 +23,7 @@
 | Product 707 | SCD1 subject (Color change). |
 | Product 870 | NULL colour. |
 | Product 999 | Discontinued and never sold. |
+| Product 826 | Weight 1050.00 (the AdventureWorks maximum): regression for the 0.3.0 `DECIMAL(5,2)` overflow in UAT. No subcategory, never sold. |
 | Order 75000 | Online, at `2023-12-31 23:59:59.997`, just before window A. **Excluded.** |
 | Order 75001 | At `2024-01-01 00:00:00`, the first instant of window A. Included. |
 | Order 75002 | An order with three lines (line-number derivation). |
