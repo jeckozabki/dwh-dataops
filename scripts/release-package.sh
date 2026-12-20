@@ -44,14 +44,17 @@ if [[ -n "$previous" ]]; then
     prev_version="$(dtool dacinfo "$out/previous/DwhDemo.dacpac" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 
     log "forward: $prev_version -> $new_version"
-    fwd=(/sf:"$out/DwhDemo.dacpac" /tf:"$out/previous/DwhDemo.dacpac" /tdn:DwhDemo /pr:"$profile")
+    # Offline dacpac comparisons: DropPermissionsNotInSource is safe (no environment users) and
+    # makes both scripts revoke permissions the other version does not grant.
+    fwd=(/sf:"$out/DwhDemo.dacpac" /tf:"$out/previous/DwhDemo.dacpac" /tdn:DwhDemo /pr:"$profile"
+         /p:DropPermissionsNotInSource=True)
     dotnet sqlpackage /a:Script /q:True "${fwd[@]}" /op:"$out/forward.sql" >/dev/null
     dotnet sqlpackage /a:DeployReport /q:True "${fwd[@]}" /op:"$out/deploy-report.xml" >/dev/null
     dtool classify "$out/deploy-report.xml" > "$out/classification.json"
     classification="$(python3 -c 'import json,sys; print("irreversible" if json.load(open(sys.argv[1]))["irreversible"] else "reversible")' "$out/classification.json")"
 
     log "rollback: $new_version -> $prev_version"
-    rb=(/sf:"$out/previous/DwhDemo.dacpac" /tf:"$out/DwhDemo.dacpac" /tdn:DwhDemo /pr:"$profile" /p:BlockOnPossibleDataLoss=False)
+    rb=(/sf:"$out/previous/DwhDemo.dacpac" /tf:"$out/DwhDemo.dacpac" /tdn:DwhDemo /pr:"$profile" /p:BlockOnPossibleDataLoss=False /p:DropPermissionsNotInSource=True)
     dotnet sqlpackage /a:Script /q:True "${rb[@]}" /op:"$out/rollback.sql" >/dev/null
     dotnet sqlpackage /a:DeployReport /q:True "${rb[@]}" /op:"$out/rollback-report.xml" >/dev/null
     dtool discards "$out/rollback-report.xml" > "$out/rollback-discards.json"

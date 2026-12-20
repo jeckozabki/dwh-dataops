@@ -55,6 +55,9 @@ implement in small increments → run build/tests → fix → review `git diff` 
   docker executor, tag `uat-local`, protected refs only). Logins `dwh_deployer` / `dwh_etl`, never
   SA. Archive in volume `dwh-uat-deployments`. Never print the runner token (`gitlab-runner list`
   shows it). Running a UAT job needs explicit approval, like any UAT deployment.
+- Role permissions are compared by the deploy scripts themselves (`role_permission_revokes`):
+  never pass `DropPermissionsNotInSource=True` against a live database (it revokes the users' CONNECT);
+  it is used only for offline dacpac-vs-dacpac scripts (rollback, release package).
 - CI: `.gitlab-ci.yml` (MRs, develop/main, `vX.Y.Z` tags). The integration job runs
   `scripts/run-db-suites.sh`, the same script as `make test`. Keep the two in step; images are pinned by digest.
 - SQL lint: `make lint-sql` (sqlfluff, `.sqlfluff`). Do not add rule exclusions or `noqa`

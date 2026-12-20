@@ -9,6 +9,7 @@ How DwhDemo is deployed to UAT, and how a failed deployment is recovered (brief 
 | Term | Meaning |
 |---|---|
 | **Current version** | The dacpac of the latest `deploy.DeploymentHistory` row with `SchemaApplied = 1`, archived under `$DEPLOY_ARCHIVE_DIR/<env>/<ref>/DwhDemo.dacpac`. |
+| **Role permissions** | Permissions of the project's roles (`etl_executor`, `dw_reader`) must match the dacpac exactly. SqlPackage only compares permissions with `DropPermissionsNotInSource`, but on a live database that option would also revoke the environment users' CONNECT and PUBLIC's defaults. So the scripts handle role permissions themselves (`role_permission_revokes` in `scripts/lib.sh`): an extra role permission counts as drift, a forward deployment revokes the role permissions the new version drops (listed in `deploy.sql` and applied right after the publish), and the offline rollback script revokes what the deployment granted. |
 | **Drift** | The target no longer equals the current version, for example because someone changed it by hand. Deployments and rollbacks refuse to run on a drifted target, because the rollback script would no longer be exact. |
 | **Rollback script** | Generated before publishing as `sqlpackage /a:Script /sf:<current version> /tf:<new version>`. This is the reverse diff: drop the objects the deployment adds, restore the previous definitions of views, procedures and functions, and revert table changes. `deploy/rollback/<version>.sql` is appended when a release needs a hand-written data undo. |
 | **Reversible** | The forward deployment loses no data, so the rollback can restore the previous schema. The rollback still discards data stored only in objects the deployment added; `rollback-discards.json` lists them. |
@@ -142,3 +143,8 @@ make runner-status
 ```
 
 To rotate a login password, change it in `docker/.env`, then run `make uat-logins` and `./scripts/runner.sh ci-variables`. To retire the runner, run `scripts/runner.sh unregister --confirm`, which deletes it on GitLab and in the container.
+
+## 9. Known limitations
+
+- **UAT deployment 2** (`20261219T220843Z-af40fb7e`, 0.2.0 → 0.2.1) was generated before role permissions were handled. Its archived `rollback.sql` re-applies two unchanged definitions but does **not** revoke `EXECUTE ON SCHEMA::[dq]` from `etl_executor`. Archived rollback scripts are never edited. If it is ever applied, `rollback.sh`'s verification now reports the leftover grant as a difference. Revoke the grant by hand, with approval, or fix forward instead.
+- **Harmless re-applied definitions:** rollback scripts generated offline also re-apply the definitions of objects that reference `$(SourceDatabase)`, here `dq.fnSourceInternetSales` and `etl.usp_StageSource`. The resulting definitions are identical, so this is noise, not a change.

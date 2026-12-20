@@ -116,10 +116,28 @@ dtool() { uv run --project "$REPO_ROOT" python "$REPO_ROOT/scripts/deploytool.py
 # Read one key of a JSON file (empty string if missing or null).
 jget() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print("" if v is None else (str(v).lower() if isinstance(v,bool) else v))' "$1" "$2"; }
 
-# Fail unless the target database equals the dacpac (DeployReport without operations).
+# Role permissions the target has beyond the dacpac -> REVOKE statements in <out> (empty if none).
+# SqlPackage compares permissions only with DropPermissionsNotInSource, which against a live
+# database would also revoke the environment users' CONNECT and PUBLIC's defaults; so the script
+# is generated with it and only the REVOKEs aimed at database roles are kept (deploytool).
+role_permission_revokes() {
+    local dacpac="$1" profile="$2" out="$3"
+    dotnet sqlpackage /a:Script /q:True /sf:"$dacpac" /pr:"$profile" "${DWH_TARGET[@]}" \
+        /p:DropPermissionsNotInSource=True /op:"$out.full.sql" >/dev/null
+    dtool role-revokes "$out.full.sql" > "$out"
+    rm -f -- "$out.full.sql"
+}
+
+# Fail unless the target database equals the dacpac: DeployReport without operations, and no
+# role permissions beyond the dacpac (<report>-role-permissions.sql lists any).
 assert_target_matches() {
-    local dacpac="$1" profile="$2" report="$3"
+    local dacpac="$1" profile="$2" report="$3" extra="${3%.xml}-role-permissions.sql"
     dotnet sqlpackage /a:DeployReport /q:True /sf:"$dacpac" /pr:"$profile" "${DWH_TARGET[@]}" \
         /op:"$report" >/dev/null
-    report_operations "$report" >/dev/null
+    report_operations "$report" >/dev/null || return 1
+    role_permission_revokes "$dacpac" "$profile" "$extra"
+    if [[ -s "$extra" ]]; then
+        printf '  role permissions not in the dacpac:\n' >&2; sed 's/^/    /' "$extra" >&2
+        return 1
+    fi
 }

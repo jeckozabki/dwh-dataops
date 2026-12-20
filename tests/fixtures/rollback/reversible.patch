@@ -1,3 +1,14 @@
+diff -ruN -x bin -x obj a/DwhDemo/Security/Permissions.sql b/DwhDemo/Security/Permissions.sql
+--- a/DwhDemo/Security/Permissions.sql
++++ b/DwhDemo/Security/Permissions.sql
+@@ -12,5 +12,6 @@
+ GO
+ GRANT SELECT ON SCHEMA::[dw] TO [dw_reader];
+ GO
+-GRANT SELECT ON SCHEMA::[dq] TO [dw_reader];
++-- (candidate) readers lose dq and gain stg: exercises permission revoke and re-grant
++GRANT SELECT ON SCHEMA::[stg] TO [dw_reader];
+ GO
 diff -ruN -x bin -x obj a/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql b/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql
 --- a/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql
 +++ b/DwhDemo/StoredProcedures/etl/usp_EndBatch.sql

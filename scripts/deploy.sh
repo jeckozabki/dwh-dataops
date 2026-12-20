@@ -112,8 +112,18 @@ fi
 log "[$env] deploy report and forward script for version $new_version"
 dotnet sqlpackage /a:DeployReport /q:True /sf:"$dacpac" /pr:"$profile" "${DWH_TARGET[@]}" /op:"$dir/deploy-report.xml" >/dev/null
 dotnet sqlpackage /a:Script /q:True /sf:"$dacpac" /pr:"$profile" "${DWH_TARGET[@]}" /op:"$dir/deploy.sql" >/dev/null
+# Role permissions the new version no longer grants: SqlPackage's publish leaves them (see
+# role_permission_revokes in lib.sh), so they are revoked explicitly right after publishing.
+: > "$dir/role-revokes.txt"
+[[ "${baseline:-0}" == "1" ]] || role_permission_revokes "$dacpac" "$profile" "$dir/role-revokes.txt"
+if [[ -s "$dir/role-revokes.txt" ]]; then
+    { printf 'USE [%s];\nGO\n' "$database"; sed 's/$/\nGO/' "$dir/role-revokes.txt"; } > "$dir/role-revokes.sql"
+    { printf '\nGO\n/* Applied by scripts/deploy.sh after the publish: role permissions not in %s */\n' "$new_version"
+      cat "$dir/role-revokes.sql"; } >> "$dir/deploy.sql"
+fi
 report_sha="$(sha256sum "$dir/deploy-report.xml" | cut -d' ' -f1)"
 report_operations "$dir/deploy-report.xml" | sed 's/^/    /' || true
+[[ -s "$dir/role-revokes.txt" ]] && sed 's/^/      Revoke (role permission): /' "$dir/role-revokes.txt"
 dtool classify "$dir/deploy-report.xml" > "$dir/classification.json"
 if [[ "$(jget "$dir/classification.json" irreversible)" == "true" ]]; then
     reversible=0
@@ -149,8 +159,10 @@ SQL
     echo '["the whole database (baseline deployment)"]' > "$dir/rollback-discards.json"
 else
     log "[$env] generating rollback script ($new_version -> $prev_version)"
+    # Offline (dacpac vs dacpac): no environment users are involved, so DropPermissionsNotInSource
+    # is safe here and makes the rollback revoke permissions the deployment granted.
     rb_args=(/sf:"$dir/previous/DwhDemo.dacpac" /tf:"$dir/DwhDemo.dacpac" /tdn:"$database" /pr:"$profile"
-             /p:BlockOnPossibleDataLoss=False)
+             /p:BlockOnPossibleDataLoss=False /p:DropPermissionsNotInSource=True)
     dotnet sqlpackage /a:Script /q:True "${rb_args[@]}" /op:"$dir/rollback.body.sql" >/dev/null
     dotnet sqlpackage /a:DeployReport /q:True "${rb_args[@]}" /op:"$dir/rollback-report.xml" >/dev/null
     dtool discards "$dir/rollback-report.xml" > "$dir/rollback-discards.json"
@@ -180,6 +192,10 @@ if ! dotnet sqlpackage "${publish_args[@]}" > "$dir/publish.log" 2>&1; then
     manifest
     [[ "${baseline:-0}" == "1" ]] || dtool record "$dir/deployment.json" >/dev/null || true
     die "[$env] publish failed. SqlPackage runs the deployment in a transaction where possible; check the target with: scripts/deploy.sh $env (drift check) before retrying."
+fi
+if [[ -s "$dir/role-revokes.txt" ]]; then
+    log "[$env] revoking role permissions not in $new_version"
+    dtool apply "$dir/role-revokes.sql" > /dev/null
 fi
 
 # 6. Verify the target equals the dacpac (makes the rollback script exact) -------------------
