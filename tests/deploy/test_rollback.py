@@ -102,6 +102,18 @@ def _latest_manifest(env: dict[str, str], action: str = "deploy") -> dict[str, A
     return [m for m in found if m["action"] == action][-1]
 
 
+def _reader_schemas(db: Db) -> set[str]:
+    """Schemas the dw_reader role may SELECT from (schema-level grants)."""
+    rows = db.rows(
+        "SELECT s.name FROM sys.database_permissions AS p "
+        "JOIN sys.schemas AS s ON s.schema_id = p.major_id "
+        "JOIN sys.database_principals AS r ON r.principal_id = p.grantee_principal_id "
+        "WHERE p.class = 3 AND p.permission_name = 'SELECT' AND p.state = 'G' "
+        "AND r.name = 'dw_reader'"
+    )
+    return {r[0] for r in rows}
+
+
 def _history(db: Db) -> list[tuple[Any, ...]]:
     return db.rows(
         "SELECT Action, Status, SchemaApplied, DacVersion, PreviousDacVersion, Reversible "
@@ -161,6 +173,8 @@ def test_04_reversible_deploy_and_rollback(
     assert (m["version"], m["previous_version"], m["reversible"]) == (cand, base_version, True)
     assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Size')") is not None
     assert db.scalar("SELECT OBJECT_ID('dw.vProductSize', 'V')") is not None
+    # Permissions: the candidate revokes SELECT on dq from dw_reader and grants SELECT on stg.
+    assert _reader_schemas(db) == {"dw", "stg"}
     assert "(candidate)" in db.scalar("SELECT OBJECT_DEFINITION(OBJECT_ID('etl.usp_EndBatch'))")
     discards = json.loads((Path(m["archive"]) / "rollback-discards.json").read_text())
     assert any("[dw].[DimProduct].[Size]" in d for d in discards)
@@ -177,6 +191,7 @@ def test_04_reversible_deploy_and_rollback(
     assert f"target equals version {base_version}" in rolled.stdout
     assert db.scalar("SELECT COL_LENGTH('dw.DimProduct', 'Size')") is None
     assert db.scalar("SELECT OBJECT_ID('dw.vProductSize', 'V')") is None
+    assert _reader_schemas(db) == {"dw", "dq"}, "the rollback must restore the role permissions"
     assert "(candidate)" not in db.scalar("SELECT OBJECT_DEFINITION(OBJECT_ID('etl.usp_EndBatch'))")
     assert snapshot(db) == before, "data loaded before the deployment must survive the rollback"
     assert db.scalar("SELECT COUNT(*) FROM etl.Batch WHERE Status = 'Succeeded'") >= batches_before
@@ -201,6 +216,15 @@ def test_05_redeploy_after_rollback(
 
 
 def test_06_drift_is_refused(env: dict[str, str], db: Db) -> None:
+    # An extra role permission is drift too (SqlPackage alone would not report it).
+    db.execute("GRANT SELECT ON SCHEMA::[etl] TO [dw_reader]")
+    result = _deploy(env)
+    assert result.returncode == 1 and "drift" in result.stderr
+    assert (
+        "TO [dw_reader]" in result.stderr and "role permissions not in the dacpac" in result.stderr
+    )
+    db.execute("REVOKE SELECT ON SCHEMA::[etl] TO [dw_reader]")
+    # A hand-changed object.
     db.execute("EXEC('ALTER VIEW dw.vProductSize AS SELECT 1 AS x')")
     result = _deploy(env)
     assert result.returncode == 1 and "drift" in result.stderr

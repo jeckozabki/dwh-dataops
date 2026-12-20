@@ -12,6 +12,8 @@ Commands:
   discards <report.xml>               JSON list of data the (rollback) report would discard
   record <manifest.json>              insert a deploy.DeploymentHistory row; prints its id
   apply <script.sql> [VAR=value ...]  run a SQLCMD-mode script (setvar, on error exit, GO)
+  role-revokes <script.sql>           print the REVOKE statements of a script whose grantee is a
+                                      database role of the warehouse (one per line); exit 0
 """
 
 from __future__ import annotations
@@ -33,6 +35,9 @@ from dwh_etl.config import Settings
 _GO = re.compile(r"^\s*GO\s*$", re.IGNORECASE)
 _SETVAR = re.compile(r'^\s*:setvar\s+(\w+)\s+(?:"(.*)"|(\S+))\s*$', re.IGNORECASE)
 _VAR = re.compile(r"\$\((\w+)\)")
+_REVOKE = re.compile(
+    r"\bREVOKE\s+([^;]+?)\s+TO\s+\[?([^\]\s;]+)\]?(?:\s+CASCADE)?\s*;", re.IGNORECASE
+)
 
 
 def _connect(database: str = "master") -> Any:
@@ -213,6 +218,28 @@ def apply(script: Path, variables: dict[str, str]) -> None:
     print(f"applied {len(batches)} batches from {script.name}")
 
 
+def role_revokes(script: Path) -> list[str]:
+    """REVOKEs that a DropPermissionsNotInSource=True script would run against database roles.
+
+    SqlPackage only compares permissions with DropPermissionsNotInSource, which on a live database
+    would also revoke the CONNECT of environment users and PUBLIC's default permissions. Roles are
+    defined by the project, so their permissions must match the dacpac exactly: these statements
+    are the role permissions the target has beyond the dacpac.
+    """
+    roles = {
+        r[0]
+        for r in _rows(
+            "SELECT name FROM sys.database_principals WHERE type = 'R'", database=_warehouse()
+        )
+    }
+    text = script.read_text(encoding="utf-8-sig")
+    found = []
+    for m in _REVOKE.finditer(text):
+        if m.group(2) in roles:
+            found.append(" ".join(m.group(0).split()))
+    return found
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__, file=sys.stderr)
@@ -232,6 +259,9 @@ def main(argv: list[str]) -> int:
         print(json.dumps(discards(Path(args[0])), indent=2))
     elif cmd == "record":
         print(record(Path(args[0])))
+    elif cmd == "role-revokes":
+        for stmt in role_revokes(Path(args[0])):
+            print(stmt)
     elif cmd == "apply":
         apply(Path(args[0]), dict(a.split("=", 1) for a in args[1:]))
     else:
