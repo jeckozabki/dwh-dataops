@@ -287,8 +287,10 @@ def test_09_wrong_database_is_refused(env: dict[str, str], db: Db, test_instance
 
 def test_10_wrong_instance_is_refused(env: dict[str, str]) -> None:
     """Without the override, uat2 and rc expect their own instances (sqlserver-uat / -rc)."""
+    # CI sets DEPLOY_EXPECTED_SERVER for its generated service name (run-db-suites.sh): drop it.
+    plain = {k: v for k, v in env.items() if k != "DEPLOY_EXPECTED_SERVER"}
     for named_env, server in (("uat2", "sqlserver-uat"), ("rc", "sqlserver-rc")):
-        result = _run(["scripts/deploy.sh", named_env], {**env, "DWH_DATABASE": "DwhDemo"})
+        result = _run(["scripts/deploy.sh", named_env], {**plain, "DWH_DATABASE": "DwhDemo"})
         assert result.returncode == 1
         assert f"expected '{server}'; refusing" in result.stderr
 

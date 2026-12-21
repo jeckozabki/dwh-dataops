@@ -184,6 +184,7 @@ integration:
         MSSQL_PID: Developer
         MSSQL_SA_PASSWORD: $MSSQL_CI_SA_PASSWORD
   variables:
+    GIT_DEPTH: "0"                      # tests/deploy/test_rc_flow.py builds a package against v0.3.1
     DWH_SQL_HOST: mssql
     DWH_SQL_PORT: "1433"
     DWH_SQL_USER: sa
@@ -194,6 +195,7 @@ integration:
     # mssql-python loads libltdl at runtime; the SDK image does not ship it (krb5 libs it does)
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends libltdl7 > /dev/null
     - dotnet tool restore
+    - git fetch --quiet --tags origin
     - ./scripts/run-db-suites.sh
   artifacts:
     when: always

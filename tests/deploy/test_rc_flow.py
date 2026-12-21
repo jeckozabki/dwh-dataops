@@ -46,6 +46,8 @@ def package(tmp_path_factory: pytest.TempPathFactory) -> Path:
         capture_output=True,
         check=False,
     ).returncode:
+        if os.environ.get("CI"):  # a skip would hide the RC flow from the pipeline
+            pytest.fail(f"the previous release tag {PREVIOUS} is not fetched (GIT_DEPTH, tags)")
         pytest.skip(f"the previous release tag {PREVIOUS} is not available")
     out = tmp_path_factory.mktemp("rc") / "package"
     env = {k: v for k, v in os.environ.items() if k != "CI_COMMIT_TAG"}
