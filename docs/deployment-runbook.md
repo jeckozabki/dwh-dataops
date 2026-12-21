@@ -89,6 +89,8 @@ Run the manual job **`rollback-uat1`** / **`rollback-uat2`** (develop pipeline) 
 - `ROLLBACK_REF`: the deployment's ref, from the deploy job's log or `make deploy-history ENV=<env>`;
 - `CONFIRM_DATABASE`: the database name (`DwhDemo`, or `DwhDemo_UAT2` for UAT 2).
 
+**`403 Forbidden` when starting the job:** GitLab's *Prevent outdated deployment jobs* refuses a job from a pipeline older than the one that last deployed to the environment, which happens as soon as a newer feature pipeline has deployed to the same UAT database. Start a new develop pipeline (`glab api --method POST projects/:id/pipeline -f ref=develop`) and run the job there: the UAT jobs have `needs: []`, so they don't wait for its tests. The same applies to `refresh-uatN`. Found in the M17 demo run.
+
 Read the deployment's `rollback.sql` and `rollback-discards.json` (job artifacts) before you start it. Break-glass on the host: `make rollback-uat ENV=<env> REF=<ref>`, which asks you to type the database name. Either way, `scripts/rollback.sh`:
 1. Refuses unless the deployment is the **current version**. Only the latest deployment can be rolled back. To go back further, roll back one deployment at a time.
 2. Refuses on drift: the target must still equal that deployment's dacpac.
