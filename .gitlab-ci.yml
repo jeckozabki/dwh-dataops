@@ -1,27 +1,43 @@
-# GitLab CI for the DWH DataOps demonstrator (brief §9).
-#   validate : lint (ruff, mypy, sqlfluff), unit tests + coverage, secret detection
+# GitLab CI for the DWH DataOps demonstrator (brief §9, ADR 0007).
+#   validate : lint (ruff, mypy, sqlfluff, feature records), unit tests + coverage, secret
+#              detection; on feature/hotfix/release branches the change set and overlap report
 #   build    : SQL projects -> dacpacs (warnings are errors)
 #   test     : fixture databases on a throwaway SQL Server service; integration, DQ, smoke and
 #              deploy/rollback suites (scripts/run-db-suites.sh, the same script `make test` runs)
 #   package  : on release tags vX.Y.Z only: dacpac + offline forward/rollback scripts vs the
 #              previous release. Nothing is ever deployed from shared runners.
-#   uat      : develop only, manual, on the local runner (tag uat-local, protected refs only):
-#              deploy-uat (scripts/deploy.sh), etl-uat (dwh-etl run), rollback-uat (applies a
-#              deployment's rollback script; needs ROLLBACK_REF + CONFIRM_DATABASE). Production is
-#              never deployed by CI.
+#   uat      : manual, on the local runner (tag uat-local, protected refs only). The shared UAT
+#              databases (UAT 1 = sqlserver-uat/DwhDemo, UAT 2 = sqlserver-uat/DwhDemo_UAT2) are
+#              always deployed as a composition: develop + each feature under test at a recorded
+#              commit (scripts/compose-uat.sh). Never one feature's dacpac alone.
+#              feature/*: deploy-uatN (this commit joins the composition), remove-from-uatN,
+#              etl-uatN. develop: refresh-uatN (new develop; merged features drop out),
+#              etl-uatN, rollback-uatN (applies a deployment's rollback script; needs
+#              ROLLBACK_REF + CONFIRM_DATABASE).
+#   signoff  : feature/* only, manual and blocking: uat-signoff records the acceptance of this
+#              commit, deployed in UAT 1 or 2 with a successful ETL batch after it. With
+#              "pipelines must succeed", a feature cannot be merged without it.
+# Production is never deployed by CI.
 # CI/CD variables: MSSQL_CI_SA_PASSWORD (masked, hidden; SA of the throwaway service container),
-# UAT_DEPLOYER_PASSWORD / UAT_ETL_PASSWORD (protected, masked, hidden; dedicated UAT logins).
+# UAT_DEPLOYER_PASSWORD / UAT_ETL_PASSWORD (protected, masked, hidden; dedicated UAT logins,
+# available to protected refs: develop, feature/*).
 
 workflow:
   rules:
+    # feature/* and hotfix/* run branch pipelines, with or without an open merge request: a
+    # branch pipeline of a protected branch gets the protected UAT variables and the protected
+    # local runner, a merge request pipeline does not. The MR's merge check uses it.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^(feature|hotfix)\//
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH =~ /^(feature|hotfix|release)\//
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never                       # the MR pipeline covers it; no duplicate branch pipeline
     - if: $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
     - if: $CI_PIPELINE_SOURCE == "web"
 
-stages: [validate, build, test, package, uat]
+stages: [validate, build, test, package, uat, signoff]
 
 include:
   - template: Jobs/Secret-Detection.gitlab-ci.yml
@@ -93,6 +109,34 @@ secret_detection:
   stage: validate
   before_script: []
   cache: []
+  rules:                                # the template skips branch pipelines that have an open
+    - if: $SECRET_DETECTION_DISABLED == "true"   # MR; ours are the feature pipelines
+      when: never
+    - when: on_success
+
+change-set:
+  stage: validate
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(feature|hotfix|release)\//
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: "0"                      # merge bases with develop and the other open branches
+  script:
+    - >-
+      git fetch --quiet origin '+refs/heads/develop:refs/remotes/origin/develop'
+      '+refs/heads/feature/*:refs/remotes/origin/feature/*'
+      '+refs/heads/hotfix/*:refs/remotes/origin/hotfix/*'
+      '+refs/heads/release/*:refs/remotes/origin/release/*'
+    - mkdir -p reports/overlap
+    - uv run python scripts/features.py change-set HEAD > reports/overlap/change-set.json
+    - >-
+      uv run python scripts/features.py overlap HEAD --markdown reports/overlap/overlap.md
+      > reports/overlap/overlap.json
+    - cat reports/overlap/overlap.md    # informational: an overlap never fails the job (§9.4)
+  artifacts:
+    expose_as: Overlap report
+    expire_in: 2 weeks
+    paths: [reports/overlap/]
 
 # ---------------------------------------------------------------- build
 build:
@@ -163,13 +207,11 @@ release-package:
 .uat:
   stage: uat
   tags: [uat-local]
-  resource_group: uat                   # one UAT operation at a time
   interruptible: false
   cache: []
   variables:
     DWH_SQL_HOST: sqlserver-uat         # reachable on the dwh-uat network the runner attaches jobs to
     DWH_SQL_PORT: "1433"
-    DWH_DATABASE: DwhDemo
     DWH_TRUST_SERVER_CERT: "true"
     DEPLOY_ARCHIVE_DIR: /deployments    # dwh-uat-deployments volume, mounted by the runner
   before_script:
@@ -177,76 +219,154 @@ release-package:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends libltdl7 > /dev/null
     - test -d /deployments || { echo "archive volume not mounted - is this the uat-local runner?"; exit 3; }
 
-deploy-uat:
-  extends: .uat
-  needs:
-    - job: build                        # deploy exactly the dacpac this pipeline built and tested
-    - job: integration
-      artifacts: false
-  rules:
-    - if: $CI_COMMIT_BRANCH == "develop"
-      when: manual
-  environment:
-    name: uat
-    deployment_tier: staging
-    action: start
+.uat1:
+  resource_group: uat1                  # one operation at a time per database
+  variables: {UAT_ENV: uat1, DWH_DATABASE: DwhDemo, UAT_HISTORY: uat}
+  environment: {name: uat1, deployment_tier: staging}
+
+.uat2:
+  resource_group: uat2
+  variables: {UAT_ENV: uat2, DWH_DATABASE: DwhDemo_UAT2, UAT_HISTORY: uat2}
+  environment: {name: uat2, deployment_tier: staging}
+
+.deployer:
   variables:
     DWH_SQL_USER: dwh_deployer
     DWH_SQL_PASSWORD: $UAT_DEPLOYER_PASSWORD
-  script:
-    - test -n "$UAT_DEPLOYER_PASSWORD" || { echo "UAT_DEPLOYER_PASSWORD not available (protected variable; develop only)"; exit 3; }
-    - dotnet tool restore
-    - ./scripts/deploy.sh uat --dacpac artifacts/dacpac/DwhDemo.dacpac $DEPLOY_ARGS
+    GIT_DEPTH: "0"                      # compositions merge feature commits onto develop
+  needs:
+    - job: integration                  # only tested commits reach UAT
+      artifacts: false
   after_script:
-    # Publish this run's archive entry (reports, forward + rollback scripts, manifest) as artifacts.
-    - mkdir -p uat-deployment && latest="$(ls -td /deployments/uat/*/ 2>/dev/null | head -1)" && cp -r "$latest" uat-deployment/ || true
+    # Publish this run's archive entry (reports, forward + rollback scripts, manifest, composition).
+    - mkdir -p uat-deployment && latest="$(ls -td /deployments/$UAT_HISTORY/*/ 2>/dev/null | head -1)" && cp -r "$latest" uat-deployment/ || true
   artifacts:
     when: always
     expire_in: 1 year
-    paths: [uat-deployment/]
+    paths: [uat-deployment/, artifacts/composition/]
 
-etl-uat:
-  extends: .uat
+.compose:
+  extends: .deployer
+  script:
+    - test -n "$UAT_DEPLOYER_PASSWORD" || { echo "UAT_DEPLOYER_PASSWORD not available (protected variable; protected branches only)"; exit 3; }
+    - dotnet tool restore
+    - ./scripts/compose-uat.sh "$UAT_ENV" $COMPOSE_ACTION --deploy $DEPLOY_ARGS
+
+.etl:
   needs: []
-  rules:
-    - if: $CI_COMMIT_BRANCH == "develop"
-      when: manual
-      allow_failure: true
-  environment:
-    name: uat
-    action: access
   variables:
     DWH_SQL_USER: dwh_etl
     DWH_SQL_PASSWORD: $UAT_ETL_PASSWORD
     ETL_FROM: "2011-05-31"              # override when running the manual job
     ETL_TO: "2014-06-30"
   script:
-    - test -n "$UAT_ETL_PASSWORD" || { echo "UAT_ETL_PASSWORD not available (protected variable; develop only)"; exit 3; }
+    - test -n "$UAT_ETL_PASSWORD" || { echo "UAT_ETL_PASSWORD not available (protected variable; protected branches only)"; exit 3; }
     - uv run dwh-etl run --from "$ETL_FROM" --to "$ETL_TO"
 
-rollback-uat:
-  extends: .uat
-  needs: []
+.manual-feature:
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^feature\//
+      when: manual
+      allow_failure: true
+
+.manual-develop:
   rules:
     - if: $CI_COMMIT_BRANCH == "develop"
       when: manual
       allow_failure: true
-  environment:
-    name: uat
-    action: access
+
+.manual-feature-or-develop:
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^feature\// || $CI_COMMIT_BRANCH == "develop"
+      when: manual
+      allow_failure: true
+
+# feature/*: this commit joins the composition (or replaces the feature's earlier commit); the
+# other features stay at the commits already deployed. Exit 5: it conflicts with develop or with
+# another feature in that database (the log names them).
+deploy-uat1:
+  extends: [.uat, .uat1, .compose, .manual-feature]
+  environment: {action: start}
+  variables: {COMPOSE_ACTION: "--feature $CI_COMMIT_BRANCH@$CI_COMMIT_SHA"}
+
+deploy-uat2:
+  extends: [.uat, .uat2, .compose, .manual-feature]
+  environment: {action: start}
+  variables: {COMPOSE_ACTION: "--feature $CI_COMMIT_BRANCH@$CI_COMMIT_SHA"}
+
+# feature/*: take the feature out of the database (its objects are dropped; data loss blocks it).
+remove-from-uat1:
+  extends: [.uat, .uat1, .compose, .manual-feature]
+  environment: {action: start}
+  variables: {COMPOSE_ACTION: "--remove $CI_COMMIT_BRANCH"}
+
+remove-from-uat2:
+  extends: [.uat, .uat2, .compose, .manual-feature]
+  environment: {action: start}
+  variables: {COMPOSE_ACTION: "--remove $CI_COMMIT_BRANCH"}
+
+# develop: bring the new develop into the database; features merged into it drop out.
+refresh-uat1:
+  extends: [.uat, .uat1, .compose, .manual-develop]
+  environment: {action: start}
+  variables: {COMPOSE_ACTION: "--refresh"}
+
+refresh-uat2:
+  extends: [.uat, .uat2, .compose, .manual-develop]
+  environment: {action: start}
+  variables: {COMPOSE_ACTION: "--refresh"}
+
+etl-uat1:
+  extends: [.uat, .uat1, .etl, .manual-feature-or-develop]
+  environment: {action: access}
+
+etl-uat2:
+  extends: [.uat, .uat2, .etl, .manual-feature-or-develop]
+  environment: {action: access}
+
+.rollback:
+  extends: .deployer
+  needs: []
+  variables:
+    ROLLBACK_REF: ""                    # set when running the manual job (human approval)
+    CONFIRM_DATABASE: ""                # type the database name to confirm
+  script:
+    - test -n "$UAT_DEPLOYER_PASSWORD" || { echo "UAT_DEPLOYER_PASSWORD not available (protected variable; protected branches only)"; exit 3; }
+    - test -n "$ROLLBACK_REF" || { echo "set ROLLBACK_REF (the deployment ref) when running this job"; exit 3; }
+    - dotnet tool restore
+    - ./scripts/rollback.sh "$UAT_ENV" "$ROLLBACK_REF" --confirm
+
+rollback-uat1:
+  extends: [.uat, .uat1, .rollback, .manual-develop]
+  environment: {action: start}
+
+rollback-uat2:
+  extends: [.uat, .uat2, .rollback, .manual-develop]
+  environment: {action: start}
+
+# ---------------------------------------------------------------- signoff (feature/*, manual, blocking)
+# The tester runs it after accepting the feature in UAT. It passes only if this commit is in the
+# composition deployed to UAT 1 or 2 and an ETL batch succeeded after that deployment, and it
+# records who signed off (archive: /deployments/<uat|uat2>/signoffs/). It does not allow failure,
+# so the pipeline stays blocked until it has run: "pipelines must succeed" keeps the MR unmergeable.
+# A new commit (a fix, or a rebase onto develop) is a new pipeline that needs a new sign-off.
+uat-signoff:
+  extends: .uat
+  stage: signoff
+  needs:
+    - job: integration
+      artifacts: false
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^feature\//
+      when: manual
+      allow_failure: false
   variables:
     DWH_SQL_USER: dwh_deployer
     DWH_SQL_PASSWORD: $UAT_DEPLOYER_PASSWORD
-    ROLLBACK_REF: ""                    # set when running the manual job (human approval)
-    CONFIRM_DATABASE: ""                # type the database name (DwhDemo) to confirm
+    SIGNOFF_NOTE: ""                    # optional: what was accepted, e.g. a test-evidence link
   script:
-    - test -n "$UAT_DEPLOYER_PASSWORD" || { echo "UAT_DEPLOYER_PASSWORD not available (protected variable; develop only)"; exit 3; }
-    - test -n "$ROLLBACK_REF" || { echo "set ROLLBACK_REF (the deployment ref) when running this job"; exit 3; }
-    - dotnet tool restore
-    - ./scripts/rollback.sh uat "$ROLLBACK_REF" --confirm
-  after_script:
-    - mkdir -p uat-deployment && latest="$(ls -td /deployments/uat/*/ 2>/dev/null | head -1)" && cp -r "$latest" uat-deployment/ || true
+    - test -n "$UAT_DEPLOYER_PASSWORD" || { echo "UAT_DEPLOYER_PASSWORD not available (protected variable; protected branches only)"; exit 3; }
+    - ./scripts/uat-signoff.sh "$CI_COMMIT_BRANCH" "$CI_COMMIT_SHA" uat1 uat2
   artifacts:
-    when: always
-    expire_in: 1 year
-    paths: [uat-deployment/]
+    expire_in: never
+    paths: [artifacts/signoff/]

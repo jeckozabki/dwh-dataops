@@ -104,7 +104,7 @@
 
 | Area | Change |
 |---|---|
-| GitLab settings | Default branch `develop`. Protect `release/*`, `feature/*` and the tags `v*`. Merge method: semi-linear. "Pipelines must succeed". Freeze `main`. |
+| GitLab settings | Default branch `develop`. Protect `release/*`, `feature/*` and `hotfix/*` (feature and hotfix branches allow force push, because they are rebased before merge) and the tags `v*`. Merge method: semi-linear. "Pipelines must succeed". Freeze `main`. Feature and hotfix branches run branch pipelines only: on a protected branch they get the protected UAT variables and the protected local runner, which merge request pipelines do not. |
 | `docker/compose.yaml`, `scripts/sql-logins.sh` | New `sqlserver-rc` instance (v0.3.1 baseline). UAT 2 database on the UAT instance. Separate logins for UAT and RC. |
 | `scripts/lib.sh`, `deploy.sh`, `rollback.sh` | Environments become instance + database pairs: `uat1`, `uat2` and `rc`. Target verification checks both. The deployment records `composition.json`. |
 | New scripts | `compose-uat.sh` (rebuild a composition: add, update or remove a feature, drop merged features, report conflicts), `features.py` (feature records; change set: objects, their dependents and what they read vs `develop`; overlap report, including held branches and the release branch; release cut check, from `changes/*.toml`), `release-notes.sh`, `signoff` recording, and a merge-back check. |

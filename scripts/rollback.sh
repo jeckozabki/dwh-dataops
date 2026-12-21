@@ -90,6 +90,9 @@ json.dump({
     "commit_sha": src.get("commit_sha"), "pipeline_id": "${CI_PIPELINE_ID:-}" or None,
     "archive": "$dir", "status": "$status", "schema_applied": True,
     "started_at_utc": "$started", "notes": "$notes",
+    # A shared UAT database returns to the composition it had before the rolled-back deployment;
+    # without it the next compose-uat.sh would start from develop alone.
+    "composition": src.get("previous_composition"),
 }, open(sys.argv[1], "w"), indent=2)
 PY
 id="$(dtool record "$dir/deployment.json")"

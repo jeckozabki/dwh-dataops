@@ -134,6 +134,9 @@ def _compose(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str
     )
 
 
+SAVED: dict[str, dict[str, Any]] = {}  # compositions kept between the ordered steps
+
+
 def _deployed(db: Db) -> dict[str, Any]:
     """The composition recorded by the latest applied deployment."""
     raw = db.scalar(
@@ -179,6 +182,7 @@ def test_03_second_feature_keeps_the_first(
     # feature/b's new view reads DimProduct, which feature/a changes: reported, not blocking.
     assert "overlap: feature/b shares objects with feature/a in this database" in result.stdout
     assert _branches(_deployed(db)) == [("feature/a", repo["a"]), ("feature/b", repo["b"])]
+    SAVED["a+b"] = _deployed(db)
     assert _has(db, "SELECT COL_LENGTH('dw.DimProduct', 'Grade')"), "feature/a is still there"
     assert _has(db, "SELECT OBJECT_ID('dw.vProductCount', 'V')")
 
@@ -212,3 +216,72 @@ def test_06_conflicting_feature_is_refused(env: dict[str, str], db: Db) -> None:
     assert "feature/c@" in result.stderr and "conflicts with: feature/a." in result.stderr
     assert not _has(db, "SELECT COL_LENGTH('dw.DimProduct', 'Tier')")
     assert _deployed(db) == before
+
+
+def test_07_rollback_restores_the_previous_composition(env: dict[str, str], db: Db) -> None:
+    """Rolling back the refresh returns the database to develop-before-merge + a + b, and the
+    history says so: the next composition starts from what is really deployed."""
+    ref = db.scalar(
+        "SELECT TOP (1) DeploymentRef FROM deploy.DeploymentHistory "
+        "WHERE SchemaApplied = 1 ORDER BY DeploymentId DESC"
+    )
+    result = subprocess.run(  # noqa: S603 - fixed repository script
+        [str(REPO / "scripts/rollback.sh"), "test", ref, "--confirm"],
+        cwd=REPO,
+        env={**env, "CONFIRM_DATABASE": DB},
+        capture_output=True,
+        text=True,
+        timeout=900,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _deployed(db) == SAVED["a+b"]
+
+
+def _signoff(
+    env: dict[str, str], tmp: Path, branch: str, sha: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - fixed repository script
+        [str(REPO / "scripts/uat-signoff.sh"), branch, sha, "test"],
+        cwd=REPO,
+        env={**env, "SIGNOFF_OUT": str(tmp), "GITLAB_USER_LOGIN": "tester", "SIGNOFF_NOTE": "ok"},
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+
+
+def test_08_signoff_needs_this_commit_and_an_etl_batch(
+    env: dict[str, str], db: Db, repo: dict[str, Any], tmp_path: Path
+) -> None:
+    """The sign-off is bound to a commit in the deployed composition, after a successful batch."""
+    no_batch = _signoff(env, tmp_path, "feature/a", repo["a"])
+    assert no_batch.returncode == 1, no_batch.stdout + no_batch.stderr
+    assert "no ETL batch has run since the deployment" in no_batch.stdout
+
+    # A batch of the scratch database stands in for the ETL run (its tables are empty).
+    db.execute(
+        "INSERT INTO etl.Batch (WindowFrom, WindowTo, Status, EndedAtUtc) "
+        "VALUES ('2014-01-01', '2014-01-31', 'Succeeded', SYSUTCDATETIME())"
+    )
+    other_commit = _signoff(env, tmp_path, "feature/a", repo["b"])
+    assert other_commit.returncode == 1
+    assert f"has feature/a at {repo['a'][:8]}, not {repo['b'][:8]}" in other_commit.stdout
+    not_deployed = _signoff(env, tmp_path, "feature/c", repo["c"])
+    assert (
+        not_deployed.returncode == 1
+        and "feature/c is not in the composition" in not_deployed.stdout
+    )
+
+    ok = _signoff(env, tmp_path, "feature/a", repo["a"])
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    record = json.loads((tmp_path / "signoff.json").read_text(encoding="utf-8"))
+    assert (record["branch"], record["sha"], record["signed_off_by"]) == (
+        "feature/a",
+        repo["a"],
+        "tester",
+    )
+    assert record["deployment"]["composition"] == SAVED["a+b"] and record["note"] == "ok"
+    archived = Path(env["DEPLOY_ARCHIVE_DIR"]) / "test/signoffs/a" / f"{repo['a']}.json"
+    assert json.loads(archived.read_text(encoding="utf-8")) == record

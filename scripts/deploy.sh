@@ -75,6 +75,8 @@ json.dump({k: v for k, v in {
     "archive": "$dir", "status": "$status", "schema_applied": "${schema_applied:-0}" == "1",
     "started_at_utc": "$started", "notes": """${notes:-}""" or None,
     "composition": json.load(open(comp)) if os.path.exists(comp) else None,
+    # The composition this deployment replaces: a rollback restores it (rollback.sh).
+    "previous_composition": json.load(open("$dir/state-before.json")).get("composition"),
 }.items()}, open(sys.argv[1], "w"), indent=2)
 PY
 }

@@ -17,6 +17,10 @@ Commands:
   same-composition <state.json> <composition.json>
                                       exit 0 if the composition equals the one deployed (same
                                       base commit and the same features at the same commits)
+  signoff-evidence <env> <feature/BRANCH> <sha>
+                                      is BRANCH@SHA in the latest applied (succeeded)
+                                      deployment, with a successful ETL batch since? JSON;
+                                      exit 1 with the reasons if not
 """
 
 from __future__ import annotations
@@ -277,6 +281,59 @@ def same_composition(state_file: Path, composition_file: Path) -> bool:
     return composition_key(deployed) == composition_key(new)
 
 
+def signoff_evidence(env: str, branch: str, sha: str) -> dict[str, Any]:
+    """What a UAT sign-off of BRANCH@SHA rests on (brief §9.2): the latest applied deployment
+    of ENV succeeded and its composition holds BRANCH at SHA, and the latest ETL batch started
+    after that deployment succeeded. "reasons" lists what is missing; empty means ok."""
+    out: dict[str, Any] = {
+        "environment": env, "database": _warehouse(), "branch": branch, "sha": sha,
+        "deployment": None, "batch": None, "reasons": [],
+    }  # fmt: skip
+    reasons: list[str] = out["reasons"]
+    current = state(env)
+    if not current.get("history"):
+        reasons.append(f"nothing is deployed to {_warehouse()}")
+        return out
+    dep = _rows(
+        "SELECT DeploymentId, DeploymentRef, Action, Status, CompletedAtUtc "
+        "FROM deploy.DeploymentHistory WHERE DeploymentId = ?",
+        (current["deployment_id"],),
+        database=_warehouse(),
+    )[0]
+    comp = current.get("composition")
+    out["deployment"] = {
+        "id": dep[0], "ref": dep[1], "action": dep[2], "status": dep[3],
+        "completed_at_utc": dep[4], "composition": comp,
+    }  # fmt: skip
+    if dep[3] != "Succeeded":
+        reasons.append(f"the latest deployment ({dep[1]}) has status {dep[3]}")
+    found = next((f for f in (comp or {}).get("features", []) if f["branch"] == branch), None)
+    if found is None:
+        reasons.append(f"{branch} is not in the composition deployed to {_warehouse()}")
+    elif found["sha"] != sha:
+        reasons.append(
+            f"{_warehouse()} has {branch} at {found['sha'][:8]}, not {sha[:8]}: deploy this "
+            "commit, test it, then sign off"
+        )
+    batch = _rows(
+        "SELECT TOP (1) BatchId, Status, WindowFrom, WindowTo, StartedAtUtc, EndedAtUtc "
+        "FROM etl.Batch WHERE StartedAtUtc >= ? ORDER BY BatchId DESC",
+        (dep[4],),
+        database=_warehouse(),
+    )
+    if not batch:
+        reasons.append(f"no ETL batch has run since the deployment ({dep[1]}): run the ETL first")
+    else:
+        b = batch[0]
+        out["batch"] = {
+            "id": b[0], "status": b[1], "window_from": b[2], "window_to": b[3],
+            "started_at_utc": b[4], "ended_at_utc": b[5],
+        }  # fmt: skip
+        if b[1] != "Succeeded":
+            reasons.append(f"the latest ETL batch since the deployment ({b[0]}) is {b[1]}")
+    return out
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__, file=sys.stderr)
@@ -299,6 +356,10 @@ def main(argv: list[str]) -> int:
     elif cmd == "role-revokes":
         for stmt in role_revokes(Path(args[0])):
             print(stmt)
+    elif cmd == "signoff-evidence":
+        evidence = signoff_evidence(args[0], args[1], args[2])
+        print(json.dumps(evidence, default=str, indent=2))
+        return 1 if evidence["reasons"] else 0
     elif cmd == "same-composition":
         return 0 if same_composition(Path(args[0]), Path(args[1])) else 1
     elif cmd == "apply":

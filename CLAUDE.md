@@ -56,7 +56,11 @@ CI → UAT, with approval gates), `recover-uat` (rollback vs fix-forward, rollba
   `scripts/deploy.sh` blocks irreversible changes (exit 4) and refuses drift; `scripts/rollback.sh`
   needs `--confirm` plus the typed database name. Keep schema changes reversible
   (expand/migrate/contract); never edit an archived rollback script (its SHA-256 is recorded).
-- UAT ops: manual `deploy-uat` / `etl-uat` / `rollback-uat` jobs on the local runner (container,
+- Shared UAT (UAT 1 `DwhDemo`, UAT 2 `DwhDemo_UAT2`) is deployed only as a composition
+  (develop + features at recorded commits, `scripts/compose-uat.sh`), never one feature's
+  dacpac. Feature pipelines: `deploy-uatN`, `remove-from-uatN`, `etl-uatN` and the blocking
+  `uat-signoff`; develop: `refresh-uatN`, `etl-uatN`, `rollback-uatN`.
+- UAT ops: manual jobs on the local runner (container,
   docker executor, tag `uat-local`, protected refs only). Logins `dwh_deployer` / `dwh_etl`, never
   SA. Archive in volume `dwh-uat-deployments`. Never print the runner token (`gitlab-runner list`
   shows it). Running a UAT job needs explicit approval, like any UAT deployment.
