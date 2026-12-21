@@ -1,0 +1,11 @@
+feature = "feature/103-monthly-product-sales"
+title = "Monthly product sales view for the reporting team"
+target_release = "0.5"
+notes = "dw.vMonthlyProductSales: order lines, quantity and sales per month, category and subcategory."
+held_reason = "Accepted; the reporting team switches its monthly report to this view with their January release"
+
+[[dependencies]]
+kind = "team"
+name = "Reporting team"
+date = 2027-01-15
+note = "Adopts dw.vMonthlyProductSales in their January release"
