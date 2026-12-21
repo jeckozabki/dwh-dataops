@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Controlled deployment of DwhDemo.dacpac with a generated rollback script (brief §10).
 #
-#   scripts/deploy.sh <uat1|uat2|rc|test> [--dacpac FILE] [--allow-irreversible] [--adopt]
+#   scripts/deploy.sh <uat1|uat2|rc|test> [--dacpac FILE] [--composition FILE]
+#                     [--allow-irreversible] [--adopt]
 #   (uat is an alias of uat1; environments are defined in scripts/lib.sh)
+#   --composition: the dacpac is a shared-UAT composition (scripts/compose-uat.sh); the JSON is
+#   archived and recorded in deploy.DeploymentHistory.Composition.
 #
 # Steps: verify target -> find the current version (archived dacpac of the last applied
 # deployment) and check for drift -> deploy report + forward script -> classify reversible /
@@ -17,10 +20,11 @@
 source "$(dirname "$0")/lib.sh"
 
 env="${1:-}"; shift || true
-dacpac="$REPO_ROOT/artifacts/dacpac/DwhDemo.dacpac"; allow_irreversible=0; adopt=0
+dacpac="$REPO_ROOT/artifacts/dacpac/DwhDemo.dacpac"; allow_irreversible=0; adopt=0; composition=""
 while (( $# )); do
     case "$1" in
         --dacpac) dacpac="$(realpath "$2")"; shift 2 ;;
+        --composition) composition="$(realpath "$2")"; shift 2 ;;
         --allow-irreversible) allow_irreversible=1; shift ;;
         --adopt) adopt=1; shift ;;
         *) die "unknown option: $1" ;;
@@ -39,6 +43,10 @@ ref="$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:8}${dirty}"
 root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$henv"
 dir="$root/$ref"
 mkdir -p "$dir/previous"
+if [[ -n "$composition" ]]; then
+    [[ -f "$composition" ]] || die "composition not found: $composition"
+    cp "$composition" "$dir/composition.json"
+fi
 
 # 1. Target verification -------------------------------------------------------------------
 verify_target "$env"
@@ -53,7 +61,8 @@ has_history="$(jget "$dir/state-before.json" history)"
 
 manifest() {  # write deployment.json from the variables collected so far
     python3 - "$dir/deployment.json" <<PY
-import json, sys
+import json, os, sys
+comp = "$dir/composition.json"
 json.dump({k: v for k, v in {
     "environment": "$henv", "action": "$action", "ref": "$ref", "database": "$database",
     "version": "$new_version", "sha256": "$new_sha",
@@ -65,6 +74,7 @@ json.dump({k: v for k, v in {
     "commit_sha": "$commit" or None, "pipeline_id": "${CI_PIPELINE_ID:-}" or None,
     "archive": "$dir", "status": "$status", "schema_applied": "${schema_applied:-0}" == "1",
     "started_at_utc": "$started", "notes": """${notes:-}""" or None,
+    "composition": json.load(open(comp)) if os.path.exists(comp) else None,
 }.items()}, open(sys.argv[1], "w"), indent=2)
 PY
 }
@@ -102,8 +112,14 @@ else
         die "[$env] drift: the database no longer equals version $prev_version; a rollback script would not be exact. Investigate before deploying."
     fi
     if [[ "$prev_sha" == "$new_sha" ]]; then
-        log "[$env] version $new_version (same dacpac) is already deployed; nothing to do"
-        touch "$dir/NOTHING_TO_DEPLOY"; exit 0
+        # A composition can change without changing the schema (a feature's non-SQL commit, or
+        # a feature that dropped out after its merge). It must still be recorded, because the
+        # sign-off checks the composition that is deployed.
+        if [[ -z "$composition" ]] || dtool same-composition "$dir/state-before.json" "$dir/composition.json"; then
+            log "[$env] version $new_version (same dacpac) is already deployed; nothing to do"
+            touch "$dir/NOTHING_TO_DEPLOY"; exit 0
+        fi
+        log "[$env] same schema, new composition: recording it (the publish changes nothing)"
     fi
 fi
 

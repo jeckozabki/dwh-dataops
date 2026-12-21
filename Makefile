@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat rollback-uat deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -25,7 +25,7 @@ lint-py: ## Run ruff and mypy
 	uv run ruff format --check .
 	uv run mypy
 	MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
-	MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py
+	MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py
 
 lint-sql: ## Lint SQL with sqlfluff (T-SQL; rules and documented exclusions in .sqlfluff)
 	uv run sqlfluff lint
@@ -112,6 +112,9 @@ ENV ?= uat1
 
 deploy-uat: build ## Break-glass: deploy from the host (normally a pipeline job): ENV=uat1|uat2|rc
 	@./scripts/deploy.sh $(ENV) $(DEPLOY_ARGS)
+
+compose-uat: ## Build a shared-UAT composition: ENV=uat1|uat2, FEATURE=feature/x or REMOVE=feature/x (default: refresh); DEPLOY=1 deploys (break-glass)
+	@./scripts/compose-uat.sh $(ENV) $(if $(FEATURE),--feature $(FEATURE),$(if $(REMOVE),--remove $(REMOVE),--refresh)) $(if $(DEPLOY),--deploy $(DEPLOY_ARGS))
 
 rollback-uat: ## Break-glass: apply a rollback script from the host (normally a pipeline job): ENV=.. REF=<ref>
 	@./scripts/rollback.sh $(ENV) $(REF) --confirm

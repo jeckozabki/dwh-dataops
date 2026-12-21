@@ -105,7 +105,7 @@ def drop_test_databases(settings: Settings) -> None:
 
 
 # Extra databases the deployment tests may create and drop on a test instance.
-SCRATCH_DATABASES = ("DwhDemoDeployTest", "DwhDemoBaselineTest")
+SCRATCH_DATABASES = ("DwhDemoDeployTest", "DwhDemoBaselineTest", "DwhDemoComposeTest")
 
 
 def drop_scratch_database(settings: Settings, name: str) -> None:

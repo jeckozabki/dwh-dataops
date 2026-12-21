@@ -14,6 +14,9 @@ Commands:
   apply <script.sql> [VAR=value ...]  run a SQLCMD-mode script (setvar, on error exit, GO)
   role-revokes <script.sql>           print the REVOKE statements of a script whose grantee is a
                                       database role of the warehouse (one per line); exit 0
+  same-composition <state.json> <composition.json>
+                                      exit 0 if the composition equals the one deployed (same
+                                      base commit and the same features at the same commits)
 """
 
 from __future__ import annotations
@@ -84,8 +87,9 @@ def state(env: str) -> dict[str, Any]:
     if has_table is None:
         return {"database_exists": True, "history": False}
     rows = _rows(
-        "SELECT TOP (1) DeploymentId, Action, DeploymentRef, DacVersion, DacpacSha256, "
-        "PreviousDacVersion, ArchivePath FROM deploy.DeploymentHistory "
+        # The interpolated part is one of two fixed column expressions, never input.
+        "SELECT TOP (1) DeploymentId, Action, DeploymentRef, DacVersion, DacpacSha256, "  # noqa: S608
+        f"PreviousDacVersion, ArchivePath, {_composition_column()} FROM deploy.DeploymentHistory "
         "WHERE Environment = ? AND SchemaApplied = 1 ORDER BY DeploymentId DESC",
         (env,),
         database=_warehouse(),
@@ -94,7 +98,22 @@ def state(env: str) -> dict[str, Any]:
         return {"database_exists": True, "history": False}
     r = rows[0]
     keys = ["deployment_id", "action", "ref", "version", "sha256", "previous_version", "archive"]
-    return {"database_exists": True, "history": True, **dict(zip(keys, r, strict=True))}
+    out: dict[str, Any] = {"database_exists": True, "history": True}
+    out.update(zip(keys, r[:-1], strict=True))
+    out["composition"] = json.loads(r[-1]) if r[-1] else None
+    return out
+
+
+def _has_composition() -> bool:
+    """Versions before 0.4.0 have no Composition column (a deployment may start from one)."""
+    found = _rows(
+        "SELECT COL_LENGTH('deploy.DeploymentHistory', 'Composition')", database=_warehouse()
+    )
+    return found[0][0] is not None
+
+
+def _composition_column() -> str:
+    return "Composition" if _has_composition() else "CAST(NULL AS NVARCHAR(MAX))"
 
 
 def dacinfo(path: Path) -> dict[str, str]:
@@ -156,7 +175,12 @@ def record(manifest: Path) -> int:
         "commit_sha", "pipeline_id", "archive", "status", "schema_applied", "started_at_utc",
         "notes",
     ]  # fmt: skip
-    values = tuple(m.get(k) for k in keys)
+    values: tuple[Any, ...] = tuple(m.get(k) for k in keys)
+    if m.get("composition") is not None:
+        if not _has_composition():
+            raise SystemExit("this database version cannot record a composition (needs 0.4.0+)")
+        cols.append("Composition")
+        values += (json.dumps(m["composition"], sort_keys=True),)
     sql = (
         f"SET NOCOUNT ON; INSERT INTO deploy.DeploymentHistory ({', '.join(cols)}) "  # noqa: S608
         f"VALUES ({', '.join('?' for _ in cols)}); SELECT CAST(SCOPE_IDENTITY() AS INT);"
@@ -240,6 +264,19 @@ def role_revokes(script: Path) -> list[str]:
     return found
 
 
+def composition_key(comp: dict[str, Any] | None) -> tuple[Any, ...]:
+    """What identifies a composition: base commit and feature commits, not timestamps."""
+    if not comp:
+        return ()
+    return (comp["base"]["sha"], tuple((f["branch"], f["sha"]) for f in comp["features"]))
+
+
+def same_composition(state_file: Path, composition_file: Path) -> bool:
+    deployed = json.loads(state_file.read_text(encoding="utf-8")).get("composition")
+    new = json.loads(composition_file.read_text(encoding="utf-8"))
+    return composition_key(deployed) == composition_key(new)
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__, file=sys.stderr)
@@ -262,6 +299,8 @@ def main(argv: list[str]) -> int:
     elif cmd == "role-revokes":
         for stmt in role_revokes(Path(args[0])):
             print(stmt)
+    elif cmd == "same-composition":
+        return 0 if same_composition(Path(args[0]), Path(args[1])) else 1
     elif cmd == "apply":
         apply(Path(args[0]), dict(a.split("=", 1) for a in args[1:]))
     else:

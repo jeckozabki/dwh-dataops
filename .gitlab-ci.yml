@@ -66,7 +66,7 @@ lint:
     - uv run ruff format --check .
     - uv run mypy
     - MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
-    - MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py
+    - MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py
     - uv run sqlfluff lint
 
 unit:

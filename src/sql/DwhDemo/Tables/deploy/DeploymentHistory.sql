@@ -27,6 +27,9 @@ CREATE TABLE [deploy].[DeploymentHistory]
     [CompletedAtUtc]       DATETIME2 (3)   NOT NULL CONSTRAINT [DF_DeploymentHistory_CompletedAtUtc] DEFAULT (SYSUTCDATETIME()),
     [DeployedBy]           NVARCHAR (128)  NOT NULL CONSTRAINT [DF_DeploymentHistory_DeployedBy] DEFAULT (ORIGINAL_LOGIN()),
     [Notes]                NVARCHAR (4000) NULL,
+    -- Shared UAT databases (brief §9.3): the composition deployed, as JSON: the develop commit
+    -- and each feature branch at its commit (scripts/compose.py). NULL for other deployments.
+    [Composition]          NVARCHAR (MAX)  NULL,
     CONSTRAINT [PK_DeploymentHistory] PRIMARY KEY CLUSTERED ([DeploymentId] ASC),
     -- CHECK constraints are written as OR terms in the order SQL Server stores them: an IN (...)
     -- list is normalised by the engine and would make every publish drop and re-create them.
