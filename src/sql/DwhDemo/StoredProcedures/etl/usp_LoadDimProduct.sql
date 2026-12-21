@@ -36,6 +36,7 @@ BEGIN
             [ProductLineName]        NVARCHAR (10) NULL,
             [Class]                  NCHAR (2)     NULL,
             [Style]                  NCHAR (2)     NULL,
+            [StyleName]              NVARCHAR (10) NULL,
             [Size]                   NVARCHAR (5)  NULL,
             [Weight]                 DECIMAL (8, 2) NULL,
             [WeightUnitMeasureCode]  NCHAR (3)     NULL,
@@ -55,7 +56,9 @@ BEGIN
                    WHEN N'R' THEN N'Road' WHEN N'M' THEN N'Mountain'
                    WHEN N'T' THEN N'Touring' WHEN N'S' THEN N'Standard'
                END,
-               p.[Class], p.[Style], p.[Size], p.[Weight], p.[WeightUnitMeasureCode],
+               p.[Class], p.[Style],
+               CASE p.[Style] WHEN N'W' THEN N'Women''s' WHEN N'M' THEN N'Men''s' WHEN N'U' THEN N'Unisex' END,
+               p.[Size], p.[Weight], p.[WeightUnitMeasureCode],
                p.[ProductSubcategoryID], sc.[Name] AS [ProductSubcategoryName],
                COALESCE(c.[ProductCategoryKey], -1),
                CAST(p.[SellStartDate] AS DATE), CAST(p.[SellEndDate] AS DATE), CAST(p.[DiscontinuedDate] AS DATE),
@@ -77,6 +80,7 @@ BEGIN
             d.[ProductLineName]        = s.[ProductLineName],
             d.[Class]                  = s.[Class],
             d.[Style]                  = s.[Style],
+            d.[StyleName]              = s.[StyleName],
             d.[Size]                   = s.[Size],
             d.[Weight]                 = s.[Weight],
             d.[WeightUnitMeasureCode]  = s.[WeightUnitMeasureCode],
@@ -93,12 +97,12 @@ BEGIN
         -- noqa: disable=RF01
         WHERE EXISTS (
             SELECT s.[ProductNumber], s.[ProductName], s.[Color], s.[ProductLine], s.[Class], s.[Style],
-                   s.[ProductLineName],
+                   s.[ProductLineName], s.[StyleName],
                    s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
                    s.[SellStartDate], s.[SellEndDate], s.[DiscontinuedDate]
             EXCEPT
             SELECT d.[ProductNumber], d.[ProductName], d.[Color], d.[ProductLine], d.[Class], d.[Style],
-                   d.[ProductLineName],
+                   d.[ProductLineName], d.[StyleName],
                    d.[Size], d.[Weight], d.[WeightUnitMeasureCode],
                    d.[SellStartDate], d.[SellEndDate], d.[DiscontinuedDate]
         );
@@ -163,12 +167,12 @@ BEGIN
         -- ... and open the new one.
         INSERT INTO [dw].[DimProduct]
             ([ProductBK], [ProductNumber], [ProductName], [Color], [StandardCost], [ListPrice], [ProductLine],
-             [ProductLineName], [Class], [Style], [Size], [Weight], [WeightUnitMeasureCode],
+             [ProductLineName], [Class], [Style], [StyleName], [Size], [Weight], [WeightUnitMeasureCode],
              [ProductSubcategoryBK], [ProductSubcategoryName], [ProductCategoryKey],
              [SellStartDate], [SellEndDate], [DiscontinuedDate], [ValidFrom], [ValidTo], [IsCurrent],
              [SourceModifiedDate], [InsertedBatchId], [InsertedAtUtc])
         SELECT s.[ProductBK], s.[ProductNumber], s.[ProductName], s.[Color], s.[StandardCost], s.[ListPrice], s.[ProductLine],
-               s.[ProductLineName], s.[Class], s.[Style], s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
+               s.[ProductLineName], s.[Class], s.[Style], s.[StyleName], s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
                s.[ProductSubcategoryBK], s.[ProductSubcategoryName], s.[ProductCategoryKey],
                s.[SellStartDate], s.[SellEndDate], s.[DiscontinuedDate], @EffectiveDate, '9999-12-31', 1,
                s.[SourceModifiedDate], @BatchId, @Now
@@ -179,13 +183,13 @@ BEGIN
         -- 3. New products: initial version covering all history.
         INSERT INTO [dw].[DimProduct]
             ([ProductBK], [ProductNumber], [ProductName], [Color], [StandardCost], [ListPrice], [ProductLine],
-             [ProductLineName], [Class], [Style], [Size], [Weight], [WeightUnitMeasureCode],
+             [ProductLineName], [Class], [Style], [StyleName], [Size], [Weight], [WeightUnitMeasureCode],
              [ProductSubcategoryBK], [ProductSubcategoryName], [ProductCategoryKey],
              [SellStartDate], [SellEndDate], [DiscontinuedDate], [ValidFrom], [ValidTo], [IsCurrent],
              [SourceModifiedDate], [InsertedBatchId], [InsertedAtUtc])
         SELECT s.[ProductBK], s.[ProductNumber], s.[ProductName], s.[Color], s.[StandardCost], s.[ListPrice], s.[ProductLine],
                CASE s.[ProductLine] WHEN N'R' THEN N'Road' WHEN N'M' THEN N'Mountain' WHEN N'S' THEN N'Standard' END,
-               s.[Class], s.[Style], s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
+               s.[Class], s.[Style], s.[StyleName], s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
                s.[ProductSubcategoryBK], s.[ProductSubcategoryName], s.[ProductCategoryKey],
                s.[SellStartDate], s.[SellEndDate], s.[DiscontinuedDate], '1900-01-01', '9999-12-31', 1,
                s.[SourceModifiedDate], @BatchId, @Now

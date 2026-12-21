@@ -12,6 +12,7 @@ SELECT
     p.[ProductNumber],
     p.[ProductName],
     p.[ProductLineName],
+    p.[StyleName]              AS [ProductStyle],
     p.[Size]                   AS [ProductSize],
     p.[Weight]                 AS [ProductWeight],
     p.[WeightUnitMeasureCode],

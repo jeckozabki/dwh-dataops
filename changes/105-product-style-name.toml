@@ -1,0 +1,4 @@
+feature = "feature/105-product-style-name"
+title = "Product style name on DimProduct and vInternetSales"
+target_release = "0.5"
+notes = "dw.DimProduct.StyleName (Women's, Men's, Unisex), SCD Type 1; dw.vInternetSales.ProductStyle."

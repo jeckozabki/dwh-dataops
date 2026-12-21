@@ -19,6 +19,7 @@ CREATE TABLE [dw].[DimProduct]
     [ProductLineName]        NVARCHAR (10) NULL,
     [Class]                  NCHAR (2)     NULL,
     [Style]                  NCHAR (2)     NULL,
+    [StyleName]              NVARCHAR (6)  NULL,   -- label of Style, SCD Type 1
     [Size]                   NVARCHAR (5)  NULL,
     [Weight]                 DECIMAL (8, 2) NULL,   -- same precision as the source (max 1050.00 in AdventureWorks)
     [WeightUnitMeasureCode]  NCHAR (3)     NULL,
