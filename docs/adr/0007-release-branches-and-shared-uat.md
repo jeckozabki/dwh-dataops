@@ -58,7 +58,7 @@
 
   The composition branch is never pushed or merged anywhere. It exists only inside the job.
 
-- **Feature record:** one file per feature, `changes/<id>-<slug>.yml`, holding:
+- **Feature record:** one file per feature, `changes/<slug>.toml` (TOML, read with Python's standard library, so no new dependency), holding:
   - the target release, or `unscheduled`;
   - its dependencies on features or teams, with agreed dates;
   - a release-notes line.
@@ -82,6 +82,7 @@
 - **One database per feature** (the earlier draft of this ADR). Isolates features, but it is not how the team works, it costs a database per feature, and features are first combined on RC. The composition model works with any number of UAT databases, so a dedicated database for a risky feature remains possible.
 - **Long-lived environment branches (`uat1`) that features are merged into.** These branches collect stale merges, fixes made on them leak, and they drift from `develop`. A composition rebuilt from recorded commits in every job gives the same result without a branch to maintain.
 - **UAT and RC on one instance.** Uses less memory, but the UAT logins' server-level read grants would reach RC.
+- **Change set from a dacpac deploy report** (build both commits, compare with SqlPackage). It is exact, but needs two builds for each pair of branches, so the overlap report would cost minutes per open branch. Instead, the change set is read from the project's files: a changed file marks the objects it defines as changed. It works on any two commits, in seconds, without a build. A dependency the text does not show (dynamic SQL) is missed. A missed overlap still surfaces as a composition conflict or on RC.
 - **Overlap check through the GitLab API (open MRs).** Needs an access token, which is a Premium feature on gitlab.com. Instead, comparing the `origin/feature/*` branches against `develop` needs only Git.
 - **Dark features** (merge with the effect switched off, behind a switch row read by the ETL and views, and switch on at the agreed date). This avoids long-held branches, but adds a switch mechanism, two code paths per feature and clean-up work. **Out of scope** by decision; a possible later improvement. If it is ever added, the switch must be data, not grants: grants are compared by the drift check, so switching through grants would block the next deployment.
 - **Merge, then revert on the release branch.** Rejected. Revert commits are carried back into `develop` by the merge back, which is a classic gitflow trap. Reverts are kept for RC defects.
@@ -106,7 +107,7 @@
 | GitLab settings | Default branch `develop`. Protect `release/*`, `feature/*` and the tags `v*`. Merge method: semi-linear. "Pipelines must succeed". Freeze `main`. |
 | `docker/compose.yaml`, `scripts/sql-logins.sh` | New `sqlserver-rc` instance (v0.3.1 baseline). UAT 2 database on the UAT instance. Separate logins for UAT and RC. |
 | `scripts/lib.sh`, `deploy.sh`, `rollback.sh` | Environments become instance + database pairs: `uat1`, `uat2` and `rc`. Target verification checks both. The deployment records `composition.json`. |
-| New scripts | `compose-uat.sh` (rebuild a composition: add, update or remove a feature, drop merged features, report conflicts), `change-set.sh` (objects and dependents vs `develop`, from the dacpac deploy report), `overlap-report.sh` (including held branches and the release branch), `release-notes.sh` and the release cut check (from `changes/*.yml`), `signoff` recording, and a merge-back check. |
+| New scripts | `compose-uat.sh` (rebuild a composition: add, update or remove a feature, drop merged features, report conflicts), `features.py` (feature records; change set: objects, their dependents and what they read vs `develop`; overlap report, including held branches and the release branch; release cut check, from `changes/*.toml`), `release-notes.sh`, `signoff` recording, and a merge-back check. |
 | `release-package.sh` | Previous release found by semver ordering. Promote mode (verify checksums, no rebuild). |
 | `.gitlab-ci.yml` | `workflow` rules for `release/*`, `hotfix/*` and `rc` tags. UAT jobs on `feature/*` pipelines (deploy to UAT 1 or 2, remove) and on `develop` (refresh), sign-off gates, RC jobs (reset, deploy, ETL, verification, rollback rehearsal, sign-off), and promotion. |
 | Skills | `deploy-uat` is reworked for compositions; a new `deploy-rc`. `release` is rewritten. `recover-uat` covers both environment classes. `sql-change` no longer bumps the version. |

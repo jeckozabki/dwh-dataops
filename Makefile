@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat feature-records change-set overlap release-cut-check deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -25,7 +25,8 @@ lint-py: ## Run ruff and mypy
 	uv run ruff format --check .
 	uv run mypy
 	MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
-	MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py
+	MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py scripts/features.py
+	uv run python scripts/features.py validate
 
 lint-sql: ## Lint SQL with sqlfluff (T-SQL; rules and documented exclusions in .sqlfluff)
 	uv run sqlfluff lint
@@ -106,6 +107,22 @@ test-db: ## Integration, DQ and smoke tests on a disposable SQL Server with fixt
 
 test-env-down: ## Remove the disposable test SQL Server (after KEEP=1)
 	$(COMPOSE) --profile test rm --stop --force --volumes sqlserver-test
+
+# --- Feature records, change sets, overlaps, release cut check (M13) ---
+BRANCH ?= $(shell git rev-parse --abbrev-ref HEAD)
+REF    ?= HEAD
+
+feature-records: ## Validate the feature records; the current feature/* branch must have its own
+	@uv run python scripts/features.py validate --require $(BRANCH)
+
+change-set: ## Database objects a branch changes vs develop, and their dependents: REF=<ref>
+	@uv run python scripts/features.py change-set $(REF)
+
+overlap: ## Overlap of a branch with every other open branch (writes artifacts/overlap.md): REF=<ref>
+	@mkdir -p artifacts && uv run python scripts/features.py overlap $(REF) --markdown artifacts/overlap.md >/dev/null && cat artifacts/overlap.md
+
+release-cut-check: ## Release cut check: RELEASE=X.Y
+	@uv run python scripts/features.py cut-check $(RELEASE)
 
 # --- Deployment with rollback scripts (M7); environments uat1 (alias uat), uat2, rc (M11) ---
 ENV ?= uat1

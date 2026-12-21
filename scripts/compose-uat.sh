@@ -73,6 +73,27 @@ if not c["features"]:
     print("      (no features under test: develop only)")
 PY
 
+# 2b. Overlaps of the deploying feature with the other features in this database (brief §9.4):
+# a shared object means acceptance may have to be repeated. Informational only.
+if [[ "${action[0]:-}" == "--feature" ]]; then
+    feature_sha="$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); b=sys.argv[2].split("@")[0]; print(next(f["sha"] for f in c["features"] if f["branch"] == b))' "$out/plan.json" "${action[1]}")"
+    if uv run --project "$REPO_ROOT" python "$REPO_ROOT/scripts/features.py" --repo "$repo" overlap "$feature_sha" --base "$base" > "$out/overlap.json" 2>/dev/null; then
+        python3 - "$out/plan.json" "$out/overlap.json" "${action[1]%%@*}" <<'PY'
+import json, sys
+comp, report, me = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
+here = {f["branch"] for f in comp["features"]} - {me}
+hits = [o for o in report["overlaps"] if o["branch"] in here]
+for o in hits:
+    shared = ", ".join(o["direct"] + o["indirect"])
+    print(f"==> overlap: {me} shares objects with {o['branch']} in this database: {shared}")
+if here and not hits:
+    print(f"==> overlap: none with the other features in this database")
+PY
+    else
+        log "[$env] overlap report unavailable (continuing)"
+    fi
+fi
+
 # 3. Merge it in a scratch worktree and build it.
 work="$(mktemp -d)"
 cleanup() { git -C "$repo" worktree remove --force "$work/src" >/dev/null 2>&1 || true; rm -rf -- "$work"; }

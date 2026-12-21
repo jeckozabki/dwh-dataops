@@ -176,6 +176,8 @@ def test_03_second_feature_keeps_the_first(
     """The core property: deploying B must not remove or revert A."""
     result = _compose(env, "--feature", "feature/b", "--deploy")
     assert result.returncode == 0, result.stdout + result.stderr
+    # feature/b's new view reads DimProduct, which feature/a changes: reported, not blocking.
+    assert "overlap: feature/b shares objects with feature/a in this database" in result.stdout
     assert _branches(_deployed(db)) == [("feature/a", repo["a"]), ("feature/b", repo["b"])]
     assert _has(db, "SELECT COL_LENGTH('dw.DimProduct', 'Grade')"), "feature/a is still there"
     assert _has(db, "SELECT OBJECT_ID('dw.vProductCount', 'V')")

@@ -66,7 +66,9 @@ lint:
     - uv run ruff format --check .
     - uv run mypy
     - MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
-    - MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py
+    - MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py scripts/features.py
+    # Every feature/* branch carries its own record (changes/README.md).
+    - uv run python scripts/features.py validate --require "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-$CI_COMMIT_REF_NAME}"
     - uv run sqlfluff lint
 
 unit:
