@@ -25,7 +25,7 @@ make bootstrap     # dotnet tool restore + uv sync
 make check-tools   # prints pinned versions
 ```
 
-## 3. Start SQL Server (dev + UAT)
+## 3. Start SQL Server (dev, UAT, RC)
 
 ```bash
 make up
@@ -33,13 +33,14 @@ make up
 
 `make up` does the following:
 1. Creates `docker/.env` with randomly generated SA passwords on first run. The file is gitignored, has mode 600 and is never overwritten. `docker/.env.example` lists the variables.
-2. Creates the `.data/samples/` folder and the `dwh-uat` Docker network. The local GitLab runner uses that network to reach UAT.
-3. Starts both containers and waits until they are healthy (timeout 120 s, `UP_TIMEOUT` to override).
+2. Creates the `.data/samples/` folder and the `dwh-uat` Docker network. The local GitLab runner uses that network to reach UAT and RC.
+3. Starts the containers and waits until they are healthy (timeout 120 s, `UP_TIMEOUT` to override).
 
 | Instance | Container | Host endpoint | Purpose |
 |---|---|---|---|
 | dev | `dwh-sqlserver-dev` | `127.0.0.1,14330` | development: AdventureWorks2022, AdventureWorksDW2022, DwhDemo |
-| UAT | `dwh-sqlserver-uat` | `127.0.0.1,14331` | user acceptance: AdventureWorks2022, DwhDemo |
+| UAT | `dwh-sqlserver-uat` | `127.0.0.1,14331` | shared acceptance: AdventureWorks2022, DwhDemo (UAT 1), DwhDemo_UAT2 (UAT 2) |
+| RC | `dwh-sqlserver-rc` | `127.0.0.1,14333` | release candidates: AdventureWorks2022, DwhDemo |
 
 - **Image:** `mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04`, pinned and overridable via `MSSQL_IMAGE`.
 - **Ports:** bound to localhost only.
@@ -264,38 +265,63 @@ The deploy script connects only through `DWH_SQL_*`, so CI (M8) runs exactly the
 - Line-level `-- noqa` is used only for documented false positives: correlated references inside `EXISTS (… EXCEPT …)`, and the column order of `etl.vBatchSummary`.
 - The generated `AdventureWorksSource` project is ignored.
 
-## 10. Deployment and rollback (UAT)
+## 10. Working on a feature
+
+The team rules are in [ways-of-working.md](ways-of-working.md); the release steps in [release-process.md](release-process.md). In short:
+
+```bash
+git switch -c feature/123-product-model origin/develop
+$EDITOR changes/123-product-model.toml          # target release, dependencies (changes/README.md)
+# ... change the SQL project (the sql-change skill); never DacVersion
+make test                                       # everything the pipeline runs
+make change-set REF=HEAD                        # objects you change, and what depends on them
+make overlap REF=HEAD                           # other open branches touching the same objects
+```
+
+Push the branch: its pipeline (a branch pipeline, also once the MR exists) runs the tests, the change set and overlap report, and offers the manual UAT jobs. Deploy to UAT 1 or 2 (`deploy-uatN`), run `etl-uatN`, let the tester run `uat-signoff`, rebase if develop moved, merge.
+
+## 11. Deployment and rollback
 
 See [deployment-runbook.md](deployment-runbook.md). In short:
-- `make deploy-uat` verifies the target, checks for drift, generates and classifies the deployment, generates the **rollback script**, publishes, verifies, runs the smoke tests and records the deployment.
-- `make rollback-uat REF=<ref>` applies a deployment's rollback script, after confirmation.
+- Shared UAT databases are always deployed as a composition (`scripts/compose-uat.sh`, `make compose-uat`). `deploy.sh` verifies the target, checks for drift, generates and classifies the deployment, generates the **rollback script**, publishes, verifies, runs the smoke tests and records the deployment.
+- `make rollback-uat ENV=<env> REF=<ref>` applies a deployment's rollback script, after confirmation (break-glass; normally the `rollback-uatN` / `rollback-rc` jobs).
 - Irreversible changes are blocked unless explicitly approved.
+- RC: `scripts/rc.sh deploy|verify|rehearse|signoff <package>`, run by the RC jobs.
 
-## 11. Continuous integration (GitLab)
+## 12. Continuous integration (GitLab)
 
-`.gitlab-ci.yml` runs on merge requests, on `develop` and `main`, and on release tags `vX.Y.Z`. Feature branches without an MR get no pipeline, which saves CI minutes.
+`.gitlab-ci.yml` runs branch pipelines on `feature/*`, `hotfix/*`, `release/*` and `develop`, merge request pipelines for other branches, and tag pipelines on `vX.Y.Z-rc.N` and `vX.Y.Z`.
 
 | Stage | Job | What it does |
 |---|---|---|
-| validate | `lint` | ruff, ruff format, mypy (package, tests, `deploytool.py`), sqlfluff |
+| validate | `lint` | ruff, ruff format, mypy (package, tests, `deploytool.py`, `compose.py`, `features.py`, `release.py`), feature records (a feature branch must carry its own), sqlfluff |
 | validate | `unit` | Unit tests with JUnit output and a Cobertura coverage report (fails under 85%) |
-| validate | `secret_detection` | GitLab secret detection template |
+| validate | `secret_detection` | GitLab secret detection template (rules overridden so branch pipelines with an MR keep it) |
+| validate | `change-set` | Feature, hotfix and release branches: change set and overlap report (MR widget "Overlap report") |
+| validate | `version-check` | Feature branches: warns when a feature changes `DacVersion` |
 | build | `build` | `scripts/build.sh`; dacpacs and `SHA256SUMS` as job artifacts |
-| test | `integration` | A throwaway SQL Server **service container**, then `scripts/run-db-suites.sh`: fixture databases, then the integration, DQ, smoke and deploy/rollback suites. This is the same script `make test` runs locally. |
-| package | `release-package` | Tags only. `scripts/release-package.sh`: this release's dacpacs, plus the forward script and deploy report, classification, and rollback script against the previous tag. Nothing is deployed. |
+| test | `integration` | A throwaway SQL Server **service container**, then `scripts/run-db-suites.sh`: fixture databases, then the integration, DQ, smoke and deploy suites. This is the same script `make test` runs locally. |
+| package | `release-package` | Release candidate tags: the release package against the previous release (by semver), uploaded to the package registry. |
+| package | `release-promote` | Final tags: the accepted candidate's package, verified and unchanged. |
+| package | `pages` | develop: the overview site and deck (`site/`, `make site`) on GitLab Pages. Who can open it is set in Settings > Pages (private projects: members only by default). |
+| package | `release-readiness`, `merge-back-check` | develop (and release branches): what a cut now would contain; release fixes missing from develop. Informational. |
+| uat, signoff | `deploy-uatN`, `remove-from-uatN`, `refresh-uatN`, `etl-uatN`, `rollback-uatN`, `uat-signoff` | Local runner, manual (runbook §2). |
+| rc | `rc-deploy`, `rc-verify`, `rc-rehearse`, `rc-signoff`, `rollback-rc` | Local runner, manual, release candidate tags ([release-process.md](release-process.md)). |
 
 Notes:
 - **Pins:** the job image (`mcr.microsoft.com/dotnet/sdk:10.0`) and the SQL Server service image are pinned by digest. uv is downloaded at a pinned version and checked against its SHA-256. The uv, Python and NuGet caches live in `.cache/` (gitignored, excluded from linting).
-- **Driver library:** mssql-python needs `libltdl7` at runtime, and the SDK image lacks it, so the integration job installs it with apt.
-- **CI/CD variable:** `MSSQL_CI_SA_PASSWORD` (masked, hidden, not protected so MR pipelines can use it). It is the SA password of the service container only.
+- **Driver library:** mssql-python needs `libltdl7` at runtime, and the SDK image lacks it, so the jobs that connect to SQL Server install it with apt.
+- **CI/CD variables:** `MSSQL_CI_SA_PASSWORD` (masked, hidden, not protected so every pipeline can use it; the SA password of the service container only), and the protected `UAT_*` / `RC_*` login passwords.
 - **Deploy suite:** the service container's machine name is generated, so `run-db-suites.sh` passes it to the deploy suite as `DEPLOY_EXPECTED_SERVER`. It only does this after the fixture guard has proven that the instance is disposable.
 - **Reproducing a CI failure locally:** `make test` runs the same suites against `sqlserver-test`.
 
-## 12. UAT jobs and the local runner
+## 13. Demo helpers
 
-UAT is deployed by the manual `deploy-uat` job of a `develop` pipeline, on a GitLab runner container on this machine. `etl-uat` and `rollback-uat` are manual jobs too. They use dedicated logins, never SA.
+`make demo-preflight` checks, read-only, everything the live demo needs: instances, logins, archive, runner, GitLab settings and CI variables. `make demo-status` shows UAT 1, UAT 2 and RC (version, composition, latest batches), open branches and recent pipelines. The script is in [demo-script.md](demo-script.md).
 
-Setup, security controls and operation are described in [deployment-runbook.md §8](deployment-runbook.md#8-local-runner-and-uat-logins). Make targets: `uat-logins`, `runner-up`, `runner-register`, `runner-status`, `runner-down`, `uat-archive`.
+## 14. The local runner
+
+The UAT and RC jobs run on a GitLab runner container on this machine, with dedicated logins, never SA. Setup, security controls and operation are described in [deployment-runbook.md §8](deployment-runbook.md#8-local-runner-and-logins). Make targets: `uat-logins`, `rc-logins`, `runner-up`, `runner-register`, `runner-status`, `runner-down`, `uat-archive`.
 
 ## Troubleshooting
 

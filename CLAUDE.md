@@ -20,13 +20,19 @@ Inspect → identify dependencies → explain plan → define acceptance criteri
 implement in small increments → run build/tests → fix → review `git diff` → report done/remaining.
 
 ## Skills (`.claude/skills/`)
-`sql-change` (SQL project changes), `run-etl` (ETL runs and diagnosis), `deploy-uat` (branch → MR →
-CI → UAT, with approval gates), `recover-uat` (rollback vs fix-forward, rollback-uat), `release`
-(develop → main, tag, release package). Architecture: `docs/architecture.md`, decisions in `docs/adr/`.
+`sql-change` (SQL project changes), `run-etl` (ETL runs and diagnosis), `deploy-uat` (feature
+branch → shared UAT composition → sign-off → MR, with approval gates), `deploy-rc` (release
+candidate tag → RC deploy, verify, rehearse, sign-off), `recover-uat` (rollback vs fix-forward on
+UAT 1/2 and RC), `release` (release cut, candidates, final tag, merge back, hotfix).
+Architecture: `docs/architecture.md`, decisions in `docs/adr/`, process in
+`docs/ways-of-working.md` and `docs/release-process.md`.
 
 ## Branching
-`main` = release baseline, `develop` = integration (UAT deploys from here),
-`feature/*` from `develop`, MRs target `develop`, release tags `vX.Y.Z` on `main`.
+ADR 0007: `develop` is the only long-lived branch. `feature/*` and `release/X.Y` from `develop`,
+`hotfix/*` from a release tag; feature MRs target `develop`, fixes during a release target
+`release/X.Y`. Tags `vX.Y.Z-rc.N` and `vX.Y.Z` on the release branch. `main` is frozen at v0.3.1.
+Semi-linear merges (rebase first). Each feature carries `changes/<slug>.toml`; features never
+change `DacVersion` (the release cut does).
 
 ## Toolchain (all pinned, nothing global)
 - .NET SDK 10 LTS via `global.json`; `Microsoft.Build.Sql` SDK version pinned there too.
@@ -37,8 +43,10 @@ CI → UAT, with approval gates), `recover-uat` (rollback vs fix-forward, rollba
 - Entry point for all tasks: `make help`.
 
 ## Key design decisions
-- UAT = long-lived `sqlserver-uat` container; deployed by a manual GitLab job on a local,
-  project-locked runner (tag `uat-local`) from `develop` only.
+- Environments (scripts/lib.sh): UAT 1 `sqlserver-uat`/`DwhDemo` (history name `uat`), UAT 2
+  `sqlserver-uat`/`DwhDemo_UAT2`, RC `sqlserver-rc`/`DwhDemo`, all long-lived and never restored.
+  RC gets only release candidates (`scripts/rc.sh`, one package built once per rc tag, promoted
+  unchanged by the final tag) and must be at the production version before a candidate.
 - CI uses deterministic AdventureWorks-shaped fixtures (stub source project + seed data);
   full AdventureWorks2022 is used locally and in UAT.
 - `dw.DimProduct` is SCD Type 2 for price/cost/category attributes, Type 1 for cosmetic ones.
@@ -61,13 +69,13 @@ CI → UAT, with approval gates), `recover-uat` (rollback vs fix-forward, rollba
   dacpac. Feature pipelines: `deploy-uatN`, `remove-from-uatN`, `etl-uatN` and the blocking
   `uat-signoff`; develop: `refresh-uatN`, `etl-uatN`, `rollback-uatN`.
 - UAT ops: manual jobs on the local runner (container,
-  docker executor, tag `uat-local`, protected refs only). Logins `dwh_deployer` / `dwh_etl`, never
-  SA. Archive in volume `dwh-uat-deployments`. Never print the runner token (`gitlab-runner list`
-  shows it). Running a UAT job needs explicit approval, like any UAT deployment.
+  docker executor, tag `uat-local`, protected refs only). Logins `dwh_deployer` (`dbcreator`) /
+  `dwh_etl`, separate per instance, never SA. Archive in volume `dwh-uat-deployments`. Never print the runner token (`gitlab-runner list`
+  shows it). Running a UAT or RC job needs explicit approval, like any UAT deployment.
 - Role permissions are compared by the deploy scripts themselves (`role_permission_revokes`):
   never pass `DropPermissionsNotInSource=True` against a live database (it revokes the users' CONNECT);
   it is used only for offline dacpac-vs-dacpac scripts (rollback, release package).
-- CI: `.gitlab-ci.yml` (MRs, develop/main, `vX.Y.Z` tags). The integration job runs
+- CI: `.gitlab-ci.yml` (branch pipelines on feature/hotfix/release/develop, rc and final tags). The integration job runs
   `scripts/run-db-suites.sh`, the same script as `make test`. Keep the two in step; images are pinned by digest.
 - SQL lint: `make lint-sql` (sqlfluff, `.sqlfluff`). Do not add rule exclusions or `noqa`
   without a written reason.

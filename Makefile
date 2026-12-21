@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat feature-records change-set overlap release-cut-check release-cut merge-back-check deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat feature-records change-set overlap release-cut-check release-cut merge-back-check site demo-preflight demo-status deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -123,6 +123,15 @@ overlap: ## Overlap of a branch with every other open branch (writes artifacts/o
 
 release-cut-check: ## Release cut check: RELEASE=X.Y
 	@uv run python scripts/features.py cut-check $(RELEASE)
+
+demo-preflight: ## Read-only check of everything the live demo needs (docs/demo-script.md)
+	@./scripts/demo.sh preflight
+
+demo-status: ## Read-only: UAT 1, UAT 2 and RC versions, compositions, batches; open branches; pipelines
+	@./scripts/demo.sh status
+
+site: ## Build the overview site and deck (site/ -> public/, as GitLab Pages publishes it) and check it
+	@./scripts/site.sh public
 
 release-cut: ## Cut release/X.Y + chore/start-X.(Y+1) locally (no push): RELEASE=X.Y
 	@./scripts/release-cut.sh $(RELEASE)

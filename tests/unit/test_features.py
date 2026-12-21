@@ -273,3 +273,15 @@ def test_cut_check_fails_on_a_feature_merged_too_early(repo: Path) -> None:
 def test_cut_check_rejects_a_bad_release(repo: Path) -> None:
     out = run(repo, "cut-check", "v0.4")
     assert out.returncode == 2 and "must look like X.Y" in out.stderr
+
+
+def test_version_check(repo: Path) -> None:
+    proj = f"{P}/DwhDemo.sqlproj"
+    write(repo, {proj: "<Project><DacVersion>0.4.0</DacVersion></Project>\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "version")
+    feature(repo, "feature/ok", {f"{P}/Views/dw/vSales.sql": VIEW + "-- ok\n"})
+    feature(repo, "feature/bump", {proj: "<Project><DacVersion>0.4.1</DacVersion></Project>\n"})
+    assert run(repo, "version-check", "feature/ok").returncode == 0
+    bumped = run(repo, "version-check", "feature/bump")
+    assert bumped.returncode == 1 and "changes DacVersion 0.4.0 -> 0.4.1" in bumped.stdout

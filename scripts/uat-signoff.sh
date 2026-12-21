@@ -42,6 +42,7 @@ for env in "$@"; do
     slug="${branch#feature/}"; slug="${slug//\//-}"
     root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$henv/signoffs/$slug"
     mkdir -p "$root"
+    COMMIT_AUTHOR_EMAIL="$(git -C "$REPO_ROOT" log -1 --format=%ae "$sha" 2>/dev/null || true)" \
     python3 - "$evidence" "$root/$sha.json" "$env" <<'PY'
 import datetime as dt, json, os, sys
 evidence, target, env = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
@@ -54,7 +55,12 @@ record = {
     "pipeline_id": os.environ.get("CI_PIPELINE_ID") or None,
     "job_url": os.environ.get("CI_JOB_URL") or None,
     "deployment": evidence["deployment"], "batch": evidence["batch"],
+    # Acceptance is the business tester's, not the developer's (brief §14): recorded, and warned.
+    "signed_off_by_author": bool(os.environ.get("GITLAB_USER_EMAIL"))
+        and os.environ.get("GITLAB_USER_EMAIL") == os.environ.get("COMMIT_AUTHOR_EMAIL"),
 }
+if record["signed_off_by_author"]:
+    print("WARNING: the commit's author signed off their own feature; acceptance should be the tester's")
 json.dump(record, open(target, "w"), indent=2)
 PY
     cp "$root/$sha.json" "$out/signoff.json"

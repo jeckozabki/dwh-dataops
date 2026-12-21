@@ -171,10 +171,13 @@ PY
 rehearse)
     require_candidate
     ref="$(current ref)"
+    # The deployment's own record decides what the rollback returns to: a baseline (RC's first
+    # release, even with a package that has a previous release) is rolled back to no database.
+    was_baseline="$(jget "$root/$ref/deployment.json" baseline)"
     log "[$env] rollback rehearsal of $label: applying the rollback script of $ref"
     "$REPO_ROOT/scripts/rollback.sh" "$env" "$ref" --confirm
     state
-    if [[ -n "$previous_version" ]]; then
+    if [[ "$was_baseline" != "true" ]]; then
         prev_sha="$(sha256sum "$pkg/previous/DwhDemo.dacpac" | cut -d' ' -f1)"
         [[ "$(current version)" == "$previous_version" && "$(current sha256)" == "$prev_sha" ]] \
             || die "[$env] after the rollback RC is at $(current version), not $previous_version"
@@ -186,7 +189,7 @@ rehearse)
         rolled_back_to="(no database)"
     fi
     log "[$env] deploying $label again"
-    if [[ -n "$previous_version" ]]; then deploy_candidate; else "$REPO_ROOT/scripts/deploy.sh" "$env" --dacpac "$pkg/DwhDemo.dacpac"; fi
+    if [[ "$was_baseline" != "true" ]]; then deploy_candidate; else "$REPO_ROOT/scripts/deploy.sh" "$env" --dacpac "$pkg/DwhDemo.dacpac"; fi
     require_candidate
     mkdir -p "$root/rehearsals"
     python3 - "$root/rehearsals/$label.json" "$label" "$ref" "$rolled_back_to" "$(current ref)" <<'PY'

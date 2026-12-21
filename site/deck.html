@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DWH DataOps: the release process (deck)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="deck">
+<div class="progress" id="progress"></div>
+
+<section class="slide">
+  <div class="kicker">DWH DataOps</div>
+  <h1>Parallel features, shared UAT, and releases that ship exactly what was tested</h1>
+  <p class="lead">The team's branching model and release process, built into a working SQL Server data warehouse and its pipelines.</p>
+  <p class="muted small">← → or space to move · P to print or save as PDF · <a href="index.html">overview page</a></p>
+</section>
+
+<section class="slide">
+  <div class="kicker">Why</div>
+  <h2>What the process has to handle</h2>
+  <div class="grid c2">
+    <div class="card"><h3>Features in parallel</h3><p>Several at once, some on the same tables and views.</p></div>
+    <div class="card"><h3>Shared UAT, never restored</h3><p>UAT 1 and UAT 2 hold many features at once. A restore takes too long and wipes everyone's test state.</p></div>
+    <div class="card"><h3>Other teams set some dates</h3><p>A feature can be accepted and still have to wait for an upstream or downstream team.</p></div>
+    <div class="card"><h3>Release scripts tested late</h3><p>The release must be tested as it will run in production, with an ETL batch, before sign-off.</p></div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="kicker">The flow</div>
+  <h2>One long-lived branch: develop</h2>
+  <div class="flow">
+    <div class="lane">
+      <div class="lane-name">Feature</div>
+      <ol class="steps">
+        <li><b>Branch + record</b>target release, dependencies</li>
+        <li><b>Pipeline</b>tests, overlaps</li>
+        <li class="env"><b>UAT 1 or 2</b>composition</li>
+        <li class="gate"><b>Sign-off</b>bound to the commit</li>
+        <li class="gate"><b>Merge</b>or held</li>
+      </ol>
+    </div>
+    <div class="lane">
+      <div class="lane-name">Release</div>
+      <ol class="steps">
+        <li class="gate"><b>Cut</b>release/X.Y</li>
+        <li><b>Candidate</b>package built once</li>
+        <li class="env"><b>RC</b>deploy, verify, rehearse</li>
+        <li class="gate"><b>Release</b>package promoted</li>
+        <li><b>Merge back</b></li>
+      </ol>
+    </div>
+  </div>
+  <p class="muted" style="margin-top:1.2rem">Outlined steps are gates. Hotfixes branch from the release tag and go through RC the same way.</p>
+</section>
+
+<section class="slide">
+  <div class="kicker">Parallel work</div>
+  <h2>Overlaps are found by the pipeline, not in UAT</h2>
+  <ul class="points">
+    <li>Every feature carries a small record: target release, dependencies on other teams (with dates), notes for testers.</li>
+    <li>Every push computes the <b>change set</b>: objects changed, what depends on them, what they read.</li>
+    <li>The <b>overlap report</b> compares it with every other open branch, and names the shared objects: in the merge request, and again when a feature is deployed into a UAT database.</li>
+    <li>Features never change the version: only the release cut does. A check warns if one does.</li>
+  </ul>
+</section>
+
+<section class="slide">
+  <div class="kicker">Shared UAT</div>
+  <h2>A UAT database holds a composition, not one feature</h2>
+  <div class="grid c3">
+    <div class="card"><h3>Join</h3><p>A deployment adds this commit of the feature; the other features stay where they are.</p></div>
+    <div class="card"><h3>Conflict stops</h3><p>Features that can't be merged or built together stop the deployment, which names the feature.</p></div>
+    <div class="card"><h3>Remove, refresh</h3><p>A rejected feature can be taken out; a new develop comes in and merged features drop out.</p></div>
+  </div>
+  <p class="lead" style="margin-top:1.2rem">No restores. Every deployment has its own rollback script, and the history records what each database holds.</p>
+</section>
+
+<section class="slide">
+  <div class="kicker">Acceptance</div>
+  <h2>A sign-off counts only for the commit that is merged</h2>
+  <ul class="points">
+    <li>The tester's sign-off records the commit, and needs it deployed with a successful ETL batch after it.</li>
+    <li>Merge requests need a green pipeline, and the sign-off job is part of it.</li>
+    <li>Branches must be rebased before merging, and a rebase is a new commit: deploy and sign off again.</li>
+    <li><b>Held features</b> stay signed off and in UAT, unmerged, until the other team's date. The release cut lists them.</li>
+  </ul>
+</section>
+
+<section class="slide">
+  <div class="kicker">Release</div>
+  <h2>Cut, candidate, RC</h2>
+  <div class="grid c4">
+    <div class="card"><h3>Cut</h3><p>Fails if a merged feature targets a later release. Sets the version and writes the release notes.</p></div>
+    <div class="card"><h3>rc-deploy</h3><p>RC must be at production's version, and get exactly the package's changes.</p></div>
+    <div class="card"><h3>rc-verify</h3><p>Full ETL, all DQ checks, an identical rerun, totals reconciled with the last release.</p></div>
+    <div class="card"><h3>rc-rehearse</h3><p>The rollback script is applied and checked, then the candidate deployed again.</p></div>
+  </div>
+  <p class="lead" style="margin-top:1.2rem">A defect on RC rejects the candidate: roll it back, fix it on the release branch, tag the next candidate.</p>
+</section>
+
+<section class="slide">
+  <div class="kicker">Release</div>
+  <h2>Build once, promote: what ships is what was tested</h2>
+  <ul class="points">
+    <li>The package is built on the candidate tag and stored: dacpac, forward script, deploy report, classification, rollback script.</li>
+    <li>The final tag finds the accepted candidate on the same commit, verifies every checksum, and publishes the package with a record that it was not rebuilt.</li>
+    <li>Production is deployed by a person from that package, never by CI. An irreversible change is called out for the change board.</li>
+    <li>The release branch is merged back; a check lists fixes missing from develop.</li>
+  </ul>
+</section>
+
+<section class="slide">
+  <div class="kicker">When it goes wrong</div>
+  <h2>Recovery is a tested script, not a restore</h2>
+  <div class="grid c3">
+    <div class="card"><h3>Rollback script</h3><p>Generated for every deployment, archived with its checksum, applied only after a typed confirmation.</p></div>
+    <div class="card stop"><h3>Irreversible: blocked</h3><p>Every change is classified. Data loss stops the deployment unless explicitly approved.</p></div>
+    <div class="card stop"><h3>Drift: refused</h3><p>Hand changes in UAT or RC stop the next deployment or rollback.</p></div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="kicker">For management</div>
+  <h2>Risks and their controls</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Risk</th><th>Control</th></tr></thead>
+      <tbody>
+        <tr><td>Features collide on shared objects</td><td><span class="pill check">check</span> Overlap report on every push</td></tr>
+        <tr><td>One feature's deployment wipes another's tests</td><td><span class="pill check">check</span> Shared UAT is only deployed as a composition</td></tr>
+        <tr><td>Merged code is not what was accepted</td><td><span class="pill block">blocks</span> Sign-off bound to the commit</td></tr>
+        <tr><td>Released before a partner team is ready</td><td><span class="pill block">blocks</span> Release cut check</td></tr>
+        <tr><td>Release scripts untested against production's version</td><td><span class="pill block">blocks</span> RC at production version, exact changes</td></tr>
+        <tr><td>ETL fails or isn't repeatable on full data</td><td><span class="pill block">blocks</span> RC verification</td></tr>
+        <tr><td>Rollback fails when needed</td><td><span class="pill block">blocks</span> Rehearsed on RC before sign-off</td></tr>
+        <tr><td>Shipped package differs from the tested one</td><td><span class="pill block">blocks</span> Promotion with checksums</td></tr>
+        <tr><td>Data loss</td><td><span class="pill block">blocks</span> Irreversible changes stop without approval</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Definition of done</div>
+  <h2>Done means a check passed</h2>
+  <div class="grid c2">
+    <div class="card"><h3>A feature</h3><ul>
+      <li>Green pipeline, overlaps reviewed</li>
+      <li>Reversible, or the irreversible step approved for later</li>
+      <li>In UAT, ETL ran, DQ passes</li>
+      <li>Signed off on the merged commit</li>
+      <li>Target release and dependencies recorded</li>
+    </ul></div>
+    <div class="card"><h3>A release</h3><ul>
+      <li>Cut check clean</li>
+      <li>RC deployed, verified, rolled back, deployed again</li>
+      <li>Candidate signed off</li>
+      <li>Package promoted, checksums match</li>
+      <li>Release notes; merged back</li>
+    </ul></div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Recommendations</div>
+  <h2>What the team can adopt next</h2>
+  <ul class="points">
+    <li>Small, short-lived features; rebase whenever develop changes an object you overlap.</li>
+    <li>Review the overlap report in planning; put features on the same objects in the same UAT database.</li>
+    <li>Name owners for shared objects such as the product dimension.</li>
+    <li>A fixed release calendar, with a target release on every feature.</li>
+    <li>Contracts with downstream teams: additive changes first, removals in a later release.</li>
+    <li>Measure lead time, change failure rate, time to restore and RC defects per release; the data is already recorded.</li>
+  </ul>
+</section>
+
+<section class="slide">
+  <div class="kicker">Evidence</div>
+  <h2>The live demo</h2>
+  <p class="lead">Four features in parallel: one on the normal path, one overlapping it, one conflicting and removed, one held for another team. A failed UAT deployment recovered. Release 0.4.0 with a rejected first candidate, fixed on the release branch. Hotfix 0.4.1 through RC.</p>
+  <p>Every act is linked to its pipeline and jobs: <a href="@REPO_URL@/-/blob/develop/docs/demo-script.md">demo script and evidence</a>.</p>
+  <p class="muted small">Personal learning project on the public AdventureWorks sample. Built from <span class="mono">@COMMIT@</span>.</p>
+</section>
+
+<div class="bar">
+  <span>DWH DataOps · release process</span>
+  <span><button id="prev" aria-label="Previous slide">←</button> <span id="count"></span> <button id="next" aria-label="Next slide">→</button></span>
+</div>
+
+<script>
+(function () {
+  var slides = Array.prototype.slice.call(document.querySelectorAll(".slide"));
+  var i = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1), 10) || 1) - 1));
+  function show(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach(function (s, k) { s.classList.toggle("active", k === i); });
+    document.getElementById("count").textContent = (i + 1) + " / " + slides.length;
+    document.getElementById("progress").style.width = ((i + 1) / slides.length * 100) + "%";
+    history.replaceState(null, "", "#" + (i + 1));
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") { e.preventDefault(); show(i + 1); }
+    else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); show(i - 1); }
+    else if (e.key === "Home") show(0);
+    else if (e.key === "End") show(slides.length - 1);
+    else if (e.key === "p" || e.key === "P") window.print();
+  });
+  document.getElementById("next").addEventListener("click", function () { show(i + 1); });
+  document.getElementById("prev").addEventListener("click", function () { show(i - 1); });
+  show(i);
+})();
+</script>
+</body>
+</html>

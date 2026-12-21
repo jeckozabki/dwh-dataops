@@ -3,13 +3,16 @@
 On a scratch database of the test instance, standing in for RC: a release package of this
 commit against v0.3.1 (scripts/release-package.sh), RC put at the production version v0.3.1,
 then deploy -> verify (ETL, DQ, rerun, reconciliation) -> sign-off refused before the rehearsal
--> rollback rehearsal -> sign-off -> reconciliation against a previous report.
+-> rollback rehearsal -> sign-off -> reconciliation against a previous report. Then RC's first
+release: an empty RC, a baseline deployment and its rehearsal (drop and re-create), as a
+dedicated deploy login with dbcreator instead of SA.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -76,6 +79,20 @@ def db(test_instance: Settings) -> Db:
     return Db(test_instance, DB)
 
 
+@pytest.fixture(scope="module")
+def etl_login(test_instance: Settings) -> Iterator[None]:
+    """The ETL login of a real instance (scripts/sql-logins.sh), so a baseline must add its user."""
+    master = Db(test_instance, "master")
+    created = master.scalar("SELECT SUSER_ID(N'dwh_etl')") is None
+    if created:
+        password = secrets.token_urlsafe(24) + "aA1!"
+        master.execute(f"CREATE LOGIN [dwh_etl] WITH PASSWORD = N'{password}', CHECK_POLICY = OFF")
+    yield
+    if created:
+        fixture_db.drop_scratch_database(test_instance, DB)
+        master.execute("DROP LOGIN [dwh_etl]")
+
+
 def _rc(
     env: dict[str, str], command: str, package: Path, **extra: str
 ) -> subprocess.CompletedProcess[str]:
@@ -97,7 +114,9 @@ def test_02_an_empty_rc_needs_an_explicit_baseline(env: dict[str, str], package:
     assert result.returncode == 1 and "Set RC_ALLOW_BASELINE=true" in result.stderr
 
 
-def test_03_rc_at_the_production_version(env: dict[str, str], package: Path, db: Db) -> None:
+def test_03_rc_at_the_production_version(
+    env: dict[str, str], package: Path, db: Db, etl_login: None
+) -> None:
     result = _run(
         [
             str(REPO / "scripts/deploy.sh"),
@@ -109,6 +128,14 @@ def test_03_rc_at_the_production_version(env: dict[str, str], package: Path, db:
     )
     assert "baseline" in result.stdout, result.stdout + result.stderr
     assert db.scalar("SELECT TOP (1) DacVersion FROM deploy.DeploymentHistory") == "0.3.1"
+    # The new database got the ETL login's user (deploytool ensure-users), with its roles.
+    roles = db.rows(
+        "SELECT r.name FROM sys.database_role_members AS m "
+        "JOIN sys.database_principals AS r ON r.principal_id = m.role_principal_id "
+        "JOIN sys.database_principals AS u ON u.principal_id = m.member_principal_id "
+        "WHERE u.name = N'dwh_etl' ORDER BY r.name"
+    )
+    assert [r[0] for r in roles] == ["dw_reader", "etl_executor"]
 
 
 def test_04_deploy_runs_the_package_forward_script(
@@ -191,3 +218,42 @@ def test_09_totals_are_reconciled_with_the_previous_release(
     assert explained.returncode == 0, explained.stdout + explained.stderr
     report = _json(Path(env["RC_OUT"]) / "rc-report.json")
     assert report["reconciliation"]["differences"][0].startswith("orders:")
+
+
+@pytest.fixture
+def deployer(test_instance: Settings, env: dict[str, str]) -> Iterator[dict[str, str]]:
+    """A dedicated deploy login like dwh_deployer on RC (scripts/sql-logins.sh), not SA."""
+    master = Db(test_instance, "master")
+    login = "dwh_rc_test_deployer"
+    password = secrets.token_urlsafe(24) + "aA1!"
+    fixture_db.drop_scratch_database(test_instance, DB)
+    if master.scalar("SELECT SUSER_ID(?)", login) is not None:
+        master.execute(f"DROP LOGIN [{login}]")
+    master.execute(
+        f"CREATE LOGIN [{login}] WITH PASSWORD = N'{password}', CHECK_POLICY = OFF; "
+        f"GRANT CONNECT ANY DATABASE TO [{login}]; GRANT SELECT ALL USER SECURABLES TO [{login}]; "
+        f"GRANT VIEW ANY DEFINITION TO [{login}]; "
+        f"ALTER SERVER ROLE [dbcreator] ADD MEMBER [{login}];"
+    )
+    yield {**env, "DWH_SQL_USER": login, "DWH_SQL_PASSWORD": password}
+    fixture_db.drop_scratch_database(test_instance, DB)
+    master.execute(f"DROP LOGIN [{login}]")
+
+
+def test_10_rc_first_release_as_the_deploy_login(
+    deployer: dict[str, str], package: Path, db: Db, etl_login: None
+) -> None:
+    """0.4.0 on an empty RC: the package has a previous release, but RC starts at the candidate."""
+    result = _rc(deployer, "deploy", package, RC_ALLOW_BASELINE="true")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "baseline: RC starts at" in result.stdout
+    owner = db.scalar("SELECT SUSER_SNAME(owner_sid) FROM sys.databases WHERE name = ?", DB)
+    assert owner == "dwh_rc_test_deployer"
+    assert db.scalar("SELECT IS_ROLEMEMBER(N'etl_executor', N'dwh_etl')") == 1
+
+    result = _rc(deployer, "rehearse", package, CONFIRM_DATABASE=DB)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "baseline rolled back: the database was dropped" in result.stdout
+    rehearsal = _json(Path(deployer["RC_OUT"]) / "rehearsal.json")
+    assert rehearsal["rolled_back_to"] == "(no database)" and rehearsal["ok"]
+    assert db.scalar("SELECT IS_ROLEMEMBER(N'dw_reader', N'dwh_etl')") == 1

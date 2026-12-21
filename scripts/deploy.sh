@@ -236,6 +236,11 @@ if ! assert_target_matches "$dacpac" "$profile" "$dir/verify.xml"; then
     die "[$env] target differs from the dacpac after publishing (see $dir/verify.xml)"
 fi
 schema_applied=1
+if [[ "${baseline:-0}" == "1" ]]; then
+    # A new database has no environment users yet (they are not part of the project).
+    log "[$env] environment users in the new database"
+    dtool ensure-users | sed 's/^/    /'
+fi
 
 # 7. Smoke tests -------------------------------------------------------------------------------
 log "[$env] smoke tests"

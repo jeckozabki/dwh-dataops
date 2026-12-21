@@ -93,7 +93,7 @@ The runner's exit codes are `0` OK, `1` step failure, `2` data-quality failure, 
 | Integration | Full load against hand-computed expected totals; reruns; SCD2; failure recovery; guards; live CLI | test container, CI `integration` |
 | Data quality | Each defect injected and detected (negative tests) | the same |
 | Smoke | Read-only checks after a deployment, plus DQ on the last loaded window | test, CI, and every UAT deployment |
-| Deploy | `deploy.sh` and `rollback.sh` round trips: reversible changes, irreversible changes blocked, drift, role permissions, baseline | test container, CI |
+| Deploy | `deploy.sh` and `rollback.sh` round trips: reversible changes, irreversible changes blocked, drift, role permissions, baseline. Shared UAT compositions end to end (join, keep, remove, merged drops out, conflict, rollback, sign-off). The RC flow with a real release package (deploy, verify, rehearse, sign-off, reconciliation) | test container, CI |
 
 Expected totals (`tests/fixtures/expected_totals.json`) are worked out by hand from the seed data and never regenerated from ETL output. Database test helpers refuse any server that hosts AdventureWorks.
 
@@ -101,38 +101,42 @@ Expected totals (`tests/fixtures/expected_totals.json`) are worked out by hand f
 
 ```mermaid
 flowchart LR
-    MR[Merge request<br/>feature/* → develop] --> V[validate<br/>lint · unit · secret detection]
+    F[feature/* branch pipeline] --> V[validate<br/>lint · unit · secret detection<br/>change set + overlaps · version check]
     V --> B[build<br/>dacpacs]
     B --> T[test<br/>integration on mssql service]
-    T -. develop only, manual .-> U[uat<br/>deploy-uat · etl-uat · rollback-uat]
-    TAG[tag vX.Y.Z on main] --> PKG[package<br/>release-package]
+    T -. manual .-> U[uat<br/>deploy-uatN · remove-from-uatN · etl-uatN]
+    U -. manual, blocking .-> S[signoff<br/>uat-signoff]
+    D[develop pipeline] --> T2[validate · build · test] -. manual .-> R[refresh-uatN · etl-uatN · rollback-uatN]
+    RCT[tag vX.Y.Z-rc.N] --> PKG[package<br/>release-package: build once, registry] -. manual .-> RC[rc<br/>rc-deploy · rc-verify · rc-rehearse · rc-signoff]
+    FT[tag vX.Y.Z] --> PR[release-promote<br/>verified, not rebuilt]
 ```
 
 - **Shared runners** run validate, build, test and package.
-- **UAT jobs** run on a **local runner**: a container with the docker executor, project-locked, protected branches only, tag `uat-local`. Their jobs join the `dwh-uat` network and mount the deployment archive volume.
-- **Release packages** contain the dacpac, a forward script and report, and a rollback script, all generated offline against the previous tag. Nothing is deployed to production.
-- **Branching:** feature branches are merged into `develop`, which is the integration branch and the source of UAT deployments. `develop` is merged into `main` for releases, and release tags `vX.Y.Z` are set on `main`.
+- **UAT and RC jobs** run on a **local runner**: a container with the docker executor, project-locked, protected refs only, tag `uat-local`. Their jobs join the `dwh-uat` network and mount the deployment archive volume.
+- **Feature and hotfix branches run branch pipelines**, even with an open merge request. On a protected branch they get the protected UAT variables and the local runner, which merge request pipelines do not.
+- **Release packages** are built once per release candidate: the dacpac, a forward script and report, and a rollback script, all generated offline against the previous release (by semver). The final tag promotes the accepted candidate's package. Nothing is deployed to production.
+- **Branching** (ADR 0007, [ways-of-working.md](ways-of-working.md)): `develop` is the only long-lived branch. `feature/*` and `release/X.Y` branch from it, and `hotfix/*` from a release tag. Merges are semi-linear (rebase first), and need a green pipeline and, for features, a UAT sign-off. `main` is frozen at v0.3.1.
 
 ## 7. Deployment and recovery
 
-Every UAT deployment runs `scripts/deploy.sh uat`:
+Every deployment runs `scripts/deploy.sh <env>`. Shared UAT databases are deployed through `scripts/compose-uat.sh`, which builds the composition first.
 
-1. Verify the target server.
+1. Verify the target server and database.
 2. Drift check against the archived dacpac of the current version, including role permissions.
-3. Deploy report and forward script.
+3. Deploy report and forward script. RC also checks them against the release package.
 4. Classification: an irreversible change is blocked with exit 4 unless approved.
 5. **Generate the rollback script**: the new dacpac compared offline with the previous one.
-6. Publish.
+6. Publish. After a first deployment, add the environment users.
 7. Verify the target now equals the dacpac exactly.
 8. Smoke tests.
-9. Record the deployment in `deploy.DeploymentHistory`, and keep its archive in the `dwh-uat-deployments` volume.
+9. Record the deployment (and the composition) in `deploy.DeploymentHistory`, and keep its archive in the `dwh-uat-deployments` volume.
 
-Recovery means applying that rollback script (`rollback-uat`, which needs human confirmation), not restoring a backup. Details: [deployment-runbook.md](deployment-runbook.md) and [ADR 0003](adr/0003-rollback-scripts-not-backups.md).
+Recovery means applying that rollback script (`rollback-uatN`, `rollback-rc`, which need human confirmation), not restoring a backup. Details: [deployment-runbook.md](deployment-runbook.md) and [ADR 0003](adr/0003-rollback-scripts-not-backups.md).
 
 ## 8. Security
 
 - No credentials in the repository. Local passwords are generated into `docker/.env` (gitignored, mode 600). CI and UAT secrets are masked and hidden GitLab variables; the UAT ones are also protected.
-- The pipeline never uses SA. It uses `dwh_deployer` (`db_owner` of DwhDemo) and `dwh_etl` (`etl_executor` + `dw_reader`). Both have read-only server-level grants to read the source ([ADR 0005](adr/0005-dedicated-logins.md)).
-- The UAT runner is locked to the project and limited to protected branches and the pinned CI image. Its token is kept in a Docker volume and never printed.
+- The pipeline never uses SA. It uses `dwh_deployer` (`db_owner` of each warehouse database, `dbcreator`) and `dwh_etl` (`etl_executor` + `dw_reader`), with separate passwords on the UAT and RC instances. Both have read-only server-level grants to read the source ([ADR 0005](adr/0005-dedicated-logins.md)).
+- The local runner is locked to the project and limited to protected refs and the pinned CI image. Its token is kept in a Docker volume and never printed.
 - Images and tools are pinned: SQL Server and the CI image by digest, uv by version and SHA-256, SqlPackage, the .NET SDK, and Python packages through `uv.lock`.
 - GitLab secret detection runs on every pipeline. Backups, `.env` files and dacpacs are gitignored.

@@ -1,6 +1,6 @@
 # 0007: Release branches, shared UAT compositions and a release-candidate database
 
-**Status.** Proposed. This ADR goes with the proposed revision of brief §9. Nothing is implemented until it is approved.
+**Status.** Accepted (2026-12-21) with brief §9, and implemented in M11–M16. It amends ADRs 0004 and 0005.
 
 **Context.** The demo used `main` + `develop`, with one UAT database that was deployed from `develop` after the merge. The team works differently:
 
@@ -102,7 +102,9 @@
 - Reconciliation compares each candidate's totals with the RC report of the previous accepted release (the report its RC sign-off kept). The first release verified on RC has nothing to compare with: its totals become the baseline.
 - Release content becomes explicit: merged, or held for a later release. That is the information the coordinating teams need.
 
-## Implementation impact (after approval)
+## Implementation impact
+
+As planned, with these differences in the result: release notes come from `features.py notes` (no `release-notes.sh`); RC has no reset job, because RC is never restored and a rejected candidate is rolled back (`rollback-rc`); `dwh_deployer` gets `dbcreator`, so first deployments (UAT 2, RC) need no SA; a `version-check` job warns when a feature changes `DacVersion`.
 
 | Area | Change |
 |---|---|

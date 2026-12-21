@@ -1,116 +1,72 @@
-# End-to-end demonstration script
+# Demo script: the team's release process, live on GitLab
 
-This demo takes one feature from a Git branch through CI validation to a UAT deployment, then simulates a failure, recovers by applying **the deployment's rollback script**, fixes forward, and releases (brief §14). Every push, merge, UAT job and tag below is an explicit, approved action. `scripts/demo.sh` only reads state.
+The live demonstration of the phase 2 process (brief §9, §14; ADR 0007). Every act runs on GitLab and the local runner, and the evidence table at the end links each act to its jobs. The phase 1 demo (feature → UAT → failure → rollback → fix → release v0.3.1) and its evidence are in [demo-v0.3.1.md](demo-v0.3.1.md).
 
-**Feature:** product size and weight (`Size`, `Weight`, `WeightUnitMeasureCode`) on `dw.DimProduct` and `dw.vInternetSales`, as SCD Type 1 attributes.
+**Audience:** the team (how to work) and management (what is controlled, and the evidence). The short version is the overview site and deck, published from `site/` on GitLab Pages.
 
-**Simulated failure: a realistic, deliberately planted data defect.** Version 0.3.0 stores `Weight` as `DECIMAL(5,2)`.
-- Every weight in the CI fixtures fits, so CI passes.
-- Full AdventureWorks2022 has weights up to 1050.00, so the first UAT ETL run fails with an arithmetic overflow.
-- This is the class of defect that fixture-based CI cannot catch ([ADR 0002](adr/0002-deterministic-fixtures-in-ci.md)).
+**Recording:** one person plays every role; each act names the role. Every push, merge, tag and job is an approval. For the recording, approval is given once for the whole run (blanket approval). Nothing is deployed to production.
 
-| Act | What happens | Who acts | Version on UAT |
+## Cast and starting point
+
+| Role | Acts as |
+|---|---|
+| Developer | creates features, records, MRs; deploys to UAT |
+| Tester | tests in UAT, runs `uat-signoff` |
+| Maintainer | reviews, merges |
+| Release manager | cuts the release, runs the RC jobs, tags, merges back |
+
+Before the first act:
+
+```bash
+./scripts/demo.sh preflight     # instances, logins, archive, runner, GitLab settings, CI variables
+./scripts/demo.sh status        # UAT 1, UAT 2, RC: version, composition, batches
+```
+
+- **Expected:** UAT 1 at 0.3.1, UAT 2 and RC not deployed yet. `develop` holds only the revised brief; the release-process changes (M11–M16) are one stacked branch, `feature/m16-docs-site`, which goes in through the process itself (act 0).
+- **Features of the demo:** small, real changes to the warehouse. Their SQL is part of the recording branch, not of this script.
+
+| Feature | Changes | Target | Plays |
 |---|---|---|---|
-| 0 | Preflight | `scripts/demo.sh preflight` | 0.2.1 |
-| 1 | Feature branch, local tests | developer | 0.2.1 |
-| 2 | Push, open MR; CI validates | developer → GitLab | 0.2.1 |
-| 3 | Merge; `deploy-uat` | reviewer merges, approver starts the job | **0.3.0** |
-| 4 | `etl-uat` fails (overflow) | approver starts the job | 0.3.0 |
-| 5 | `rollback-uat`; `etl-uat` succeeds again | approver | **0.2.1** |
-| 6 | Fix forward: `DECIMAL(8,2)` plus a regression fixture; MR, CI, `deploy-uat`, `etl-uat` | developer, reviewer, approver | **0.3.1** |
-| 7 | Release: MR `develop` → `main`, tag `v0.3.1`, release package | reviewer, approver | 0.3.1 |
+| A `feature/101-product-model` | `dw.DimProduct` (product model name) + `dw.vInternetSales` | 0.4 | the normal path |
+| B `feature/102-product-line-label` | `dw.DimProduct` + `dw.vInternetSales`, other columns | 0.4 | overlaps A |
+| C `feature/103-territory-view` | a new view for the reporting team | 0.5 | accepted, held for the reporting team's date |
+| D `feature/104-dimproduct-rename` | the same lines of `dw.DimProduct` as A | unscheduled | conflicts with A; rejected and removed |
 
-## Act 0: preflight
-```bash
-git switch develop && git pull
-scripts/demo.sh preflight     # containers, logins, history, archive, runner, protected develop, CI variables
-scripts/demo.sh status        # UAT history, recent ETL batches, recent pipelines
-```
+## Acts
 
-## Act 1: feature branch
-```bash
-git switch -c feature/product-size-weight develop
-```
-Changes (the `sql-change` skill):
-- `stg.Product` and `etl.usp_StageSource`: carry `Size`, `Weight`, `WeightUnitMeasureCode` from the source.
-- `dw.DimProduct`: the new columns, with **`Weight DECIMAL(5,2)`** (the planted defect).
-- `etl.usp_LoadDimProduct`: Type 1 update of the new attributes.
-- `dw.vInternetSales`: exposes `ProductSize`, `ProductWeight`, `WeightUnitMeasureCode`.
-- Fixtures and tests: `tests/fixtures/source_seed.sql` sizes and weights (all below 1000), plus an integration test for the loaded values.
-- `DacVersion` 0.3.0.
+| # | Act | Jobs and checks it shows |
+|---|---|---|
+| 0 | **The platform change goes in.** Push `feature/m16-docs-site` (M11–M16). Its pipeline: tests, change set, and a `version-check` warning (this branch moved `DacVersion` to 0.4.0 before the rule existed). `deploy-uat1` deploys develop + the branch to UAT 1, its first composition. `etl-uat1`, `uat-signoff`, merge. Then `refresh-uat1` (the branch drops out), and `refresh-uat2` creates `DwhDemo_UAT2` with develop. | first compositions; `dbcreator` and the environment users; sign-off gate on a real merge |
+| 1 | **Feature A.** Developer branches, adds `changes/101-product-model.toml`, pushes. | `lint` (record required), `change-set` |
+| 2 | **A in UAT 1.** `deploy-uat1`, `etl-uat1`, tester tests, `uat-signoff`. | composition develop + A; sign-off bound to A's commit |
+| 3 | **Feature B overlaps A.** Push B: the overlap report names `dw.DimProduct` and `dw.vInternetSales` shared with A. `deploy-uat1`: B joins A. | overlap report; the compose log reports the overlap in the database; A still deployed |
+| 4 | **Feature D conflicts.** `deploy-uat1` for D fails with exit 5: "conflicts with: feature/101-product-model". D goes to UAT 2 instead (`deploy-uat2`), is rejected by the tester, and `remove-from-uat2` takes it out. | composition conflict; removal |
+| 5 | **A merges.** Rebase (already current), pipeline green, signed off; maintainer merges. `refresh-uat1`: A drops out of the composition, its objects stay through develop. | semi-linear merge; "pipelines must succeed"; merged features drop out |
+| 6 | **B rebases.** B's MR can't merge (not up to date). Developer rebases onto develop: new commit, new pipeline. `deploy-uat1`, `etl-uat1`, acceptance repeated (the overlap report shows A's objects), `uat-signoff`, merge. | the sign-off of the old commit no longer counts |
+| 7 | **Feature C is held.** C goes to UAT 2, is accepted and signed off. Its record targets 0.5, with the reporting team's date. It stays unmerged and in UAT 2. | `held_reason`, dependency with a date |
+| 8 | **A failed deployment, recovered.** A planted defect in a feature deployment to UAT 1 (designed for the recording, documented as planted) fails its ETL batch. `rollback-uat1` applies its rollback script and restores the previous composition; `etl-uat1` succeeds again. | rollback script; composition restored; ETL rerun |
+| 9 | **Release cut.** `make release-cut RELEASE=0.4`: the cut check lists A and B in the release and C as held (0.5, reporting team). Push `release/0.4`; MR `chore/start-0.5` into develop. | release cut check; generated release notes |
+| 10 | **Candidate 1 is rejected.** Tag `v0.4.0-rc.1`: `release-package` builds the package once and stores it. `rc-deploy` with `RC_ALLOW_BASELINE=true` (RC's first release). `rc-verify` fails: the rerun of the batch changes a warehouse table (a planted defect, documented as planted). `rollback-rc` returns RC to no database. | package built once; RC-only check; candidate rejected |
+| 11 | **Fix on the release branch.** MR into `release/0.4`, tag `v0.4.0-rc.2`. `rc-deploy` (`RC_ALLOW_BASELINE=true` again: rejecting rc.1 dropped the database), `rc-verify` (all checks pass; totals become the baseline), `rc-rehearse` (drops and re-creates the database), `rc-signoff`. | full RC flow; sign-off needs verify and rehearsal |
+| 12 | **Release 0.4.0.** Tag `v0.4.0` on rc.2's commit: `release-promote` verifies and publishes the package unchanged. MR `release/0.4` → develop; `merge-back-check` clean. | promotion, not rebuild; merge back |
+| 13 | **Hotfix 0.4.1.** `hotfix/105-...` from `v0.4.0` (`DacVersion` 0.4.1), MR into `release/0.4`, tag `v0.4.1-rc.1`. `rc-deploy` checks RC is at 0.4.0 and gets exactly the package's changes; `rc-verify` reconciles totals with 0.4.0; `rc-rehearse`; `rc-signoff`; tag `v0.4.1`; merge back (keep develop's `DacVersion`). | RC at the production version; reconciliation; hotfix flow |
+| 14 | **Wrap-up.** `./scripts/demo.sh status`; C is still held in UAT 2 for 0.5. | |
 
-Then:
-```bash
-make test   # passes: the fixtures do not exercise large weights
-```
+## What each act proves
 
-## Act 2: CI
-Push, open the MR into `develop`, and watch the pipeline: `lint`, `unit`, `secret_detection`, `build`, `integration`. Expect it to pass.
-
-## Act 3: deploy to UAT
-Merge the MR, then start `deploy-uat` in the `develop` pipeline (the `deploy-uat` skill). Expected log:
-- drift check passed against 0.2.1;
-- operations: a rebuild of `dw.DimProduct` plus altered views and procedures;
-- classification: **reversible**;
-- the rollback would discard the new `DimProduct` columns;
-- published, verified, smoke tests passed, recorded.
-
-## Act 4: the failure
-Start `etl-uat` (full window 2011-05-31..2014-06-30). Expected:
-- `load_dim_product` fails with *Arithmetic overflow error converting numeric to data type numeric*;
-- batch `Failed`, job exit code 1;
-- the step rolled back, so the warehouse holds the previous batch's data.
-
-UAT's ETL is now broken by the deployment.
-
-## Act 5: recovery by rollback
-Use the `recover-uat` skill:
-1. Read the deployment's `rollback.sql` and `rollback-discards.json` (job artifact, or `make uat-archive REF=<ref>`).
-2. Decide: roll back now, then fix forward.
-3. Run `rollback-uat` with `ROLLBACK_REF=<ref of act 3>` and `CONFIRM_DATABASE=DwhDemo`.
-
-Expected:
-- the rollback script is applied;
-- **target equals version 0.2.1**, including role permissions;
-- smoke tests passed;
-- an `Action = 'rollback'` row is recorded.
-
-Then rerun `etl-uat`: it succeeds, with 11/11 DQ checks passing and the reference totals (60,398 lines, 29,358,677.2207).
-
-## Act 6: fix forward
-```bash
-git switch -c feature/fix-product-weight-precision develop
-```
-- `Weight DECIMAL(8,2)`, the source type.
-- A regression fixture product weighing 1050.00, with the hand-computed expected totals updated, and a test that would have caught the defect.
-- `DacVersion` 0.3.1.
-
-Then repeat the flow: `make test`, MR, CI, merge, `deploy-uat` (0.2.1 → 0.3.1), `etl-uat`. Weights now load: 205 products have a weight in AdventureWorks2022.
-
-## Act 7: release
-Use the `release` skill:
-1. MR `develop` → `main`, merged.
-2. Tag `v0.3.1` on `main`.
-3. The tag pipeline's `release-package` job produces the dacpac, forward and rollback scripts, classification and checksums.
-   For the first tag there is no previous release, so the package is a **baseline**: the dacpacs, `release.json` and `SHA256SUMS` only.
+| Requirement (brief §14) | Acts |
+|---|---|
+| Parallel features, one overlapping another, reported by the pipeline | 1, 3, 6 |
+| A feature accepted but held for another team's date | 7, 9 |
+| Features through CI, the same shared UAT database, ETL, sign-off and merge, while others stay under test | 0, 2, 3, 5, 6 |
+| A feature removed from UAT, and a composition conflict | 4 |
+| A failed deployment recovered with its rollback script | 8 |
+| Release branch, RC with ETL and rollback rehearsal, a defect fixed on the release branch, final tag, package, merge back | 9–13 |
 
 ## Evidence
-Live run of 2026-12-20, every gate approved in the session. Fact totals after each successful UAT load:
-60,398 lines, 27,659 orders, 29,358,677.2207.
 
-| Act | Evidence |
+Filled in during the recording (M17): one row per act, with links to the MR, pipeline and jobs, and the key line of each log.
+
+| # | Evidence |
 |---|---|
-| 0 | `scripts/demo.sh preflight`: 12/12. UAT on 0.2.1 (deployment 2, `20261219T220843Z-af40fb7e`). |
-| 1 | `feature/product-size-weight`, commit `e66fb33` (0.3.0). `make test`: 62 unit, 23 integration, 14 DQ, 21 smoke, 8 deploy. |
-| 2 | [MR !6](https://gitlab.com/andrea-galliano/dwh-dataops/-/merge_requests/6), pipeline 3224895449: green, 128 tests. The defect passes CI. |
-| 3 | [`deploy-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19159741513): deployment 3, ref `20261220T145555Z-db8edf1a`, 0.2.1 → 0.3.0, reversible, smoke 21/21. |
-| 4 | [`etl-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19159741514): batch 6 `Failed` in `load_dim_product`, error 8115 (arithmetic overflow; products 826 and 827 weigh 1050.00 and 1000.00 g). Fact table unchanged. |
-| 5 | [`rollback-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19159741515) with `ROLLBACK_REF=20261220T145555Z-db8edf1a`: history 4, ref `20261220T145923Z-rollback-of-20261220T145555Z-db8edf1a`, verified equal to 0.2.1, smoke ok. [`etl-uat` retry](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19159838770): batch 8 `Succeeded`, DQ 11/11. |
-| 6 | [MR !7](https://gitlab.com/andrea-galliano/dwh-dataops/-/merge_requests/7), pipeline 3224944838: green, 128 tests. The regression fixture fails with error 8115 on `DECIMAL(5,2)` (checked locally). [`deploy-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19160046252): deployment 5, ref `20261220T152659Z-da051273`, 0.2.1 → 0.3.1. [`etl-uat`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19160046253): batch 10 `Succeeded`, DQ 11/11, 205 products with a weight (max 1050.00). |
-| 7 | [MR !8](https://gitlab.com/andrea-galliano/dwh-dataops/-/merge_requests/8) `develop` → `main`, merged as `6bf6d55`. Tag `v0.3.1`; tag pipeline 3225008829 green. [`release-package`](https://gitlab.com/andrea-galliano/dwh-dataops/-/jobs/19160347454): baseline package `DwhDemo-v0.3.1` (DwhDemo and AdventureWorksSource dacpacs, `release.json`, `SHA256SUMS` verified). |
-
-**Observations from the run**
-- Fixture-based CI cannot catch data-dependent defects: it passed the planted overflow (ADR 0002). The UAT ETL caught it, and the regression fixture now keeps it out of CI.
-- The rollback script removed the new columns while they were still empty, so nothing of value was lost. Had UAT kept loading for a while, the archived `rollback-discards.json` would have listed the same columns, with data.
-- Batch ids skip (5, 7, 9): the smoke tests after deployments 3 and 5 and after the rollback each run a one-step DQ batch.
-- A manual job can be played with variables only once. A second rollback in the same pipeline needs a newer `develop` pipeline (`recover-uat` skill).
+| 0–14 | *to be recorded* |

@@ -18,6 +18,9 @@ Commands (exit 0 unless stated; --repo defaults to the current directory):
         release/*): objects both change ("direct"), and objects one changes that the other's
         changes read or are read by ("indirect"). Informational: never fails. JSON, and
         Markdown to FILE.
+  version-check REF [--base REV]
+        Features do not change DacVersion (it is set at the release cut, brief §9.1): exit 1 if
+        REF changes it compared with its merge base with the base.
   notes X.Y --out FILE [--base REV]
         Release notes (Markdown) from the same data as cut-check; refuses if the check fails.
   cut-check X.Y [--base REV]
@@ -375,6 +378,21 @@ def overlap_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ------------------------------------------------------------------------------ version
+_DAC_VERSION = re.compile(r"<DacVersion>([^<]*)</DacVersion>")
+
+
+def dac_version(repo: Path, rev: str) -> str | None:
+    text = git(repo, "show", f"{rev}:{PROJECT}/DwhDemo.sqlproj", check=False)
+    m = _DAC_VERSION.search(text)
+    return m[1] if m else None
+
+
+def version_change(repo: Path, ref: str, base: str) -> tuple[str | None, str | None]:
+    merge_base = git(repo, "merge-base", base, ref).strip()
+    return dac_version(repo, merge_base), dac_version(repo, ref)
+
+
 # ------------------------------------------------------------------------------ release cut
 def _version(v: str) -> tuple[int, int]:
     major, minor = v.split(".")
@@ -505,6 +523,9 @@ def main(argv: list[str]) -> int:
     k = sub.add_parser("cut-check")
     k.add_argument("release")
     k.add_argument("--base")
+    vc = sub.add_parser("version-check")
+    vc.add_argument("ref")
+    vc.add_argument("--base")
     n = sub.add_parser("notes")
     n.add_argument("release")
     n.add_argument("--base")
@@ -528,6 +549,15 @@ def main(argv: list[str]) -> int:
             print(json.dumps(report, indent=2))
             if args.markdown:
                 args.markdown.write_text(overlap_markdown(report), encoding="utf-8")
+        elif args.command == "version-check":
+            before, after = version_change(repo, args.ref, base)
+            if before != after:
+                print(
+                    f"WARNING: {args.ref} changes DacVersion {before} -> {after}. Features do not "
+                    "set the version: it is set at the release cut (scripts/release-cut.sh)."
+                )
+                return 1
+            print(f"DacVersion unchanged ({after})")
         elif args.command == "notes":
             result = cut_check(repo, args.release, base)
             if not result["ok"]:

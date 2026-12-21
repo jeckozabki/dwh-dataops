@@ -17,6 +17,8 @@ Commands:
   same-composition <state.json> <composition.json>
                                       exit 0 if the composition equals the one deployed (same
                                       base commit and the same features at the same commits)
+  ensure-users                        create the dedicated logins' users in the warehouse
+                                      database, if those logins exist (after a baseline)
   fingerprint                         row count + content checksum of each warehouse table
                                       (batch and load-time columns left out); JSON
   totals                              reconciliation totals of the warehouse; JSON
@@ -288,6 +290,39 @@ def same_composition(state_file: Path, composition_file: Path) -> bool:
     return composition_key(deployed) == composition_key(new)
 
 
+# The environment users of the dedicated logins (scripts/sql-logins.sh). Users are not part of the
+# project (PRINCIPAL_EXCLUDES): a new database gets them from ensure_users after its baseline.
+_ENV_USERS = (("dwh_deployer", ("db_owner",)), ("dwh_etl", ("etl_executor", "dw_reader")))
+
+
+def ensure_users() -> list[str]:
+    """Create the users of the dedicated logins that exist on this instance, with their roles,
+    in the warehouse database (idempotent). A login that owns the database is dbo already."""
+    done = []
+    for login, roles in _ENV_USERS:
+        if _rows("SELECT SUSER_ID(?)", (login,))[0][0] is None:
+            continue  # this instance has no such login (dev, test)
+        mapped = _rows(
+            "SELECT name FROM sys.database_principals WHERE sid = SUSER_SID(?)",
+            (login,),
+            database=_warehouse(),
+        )
+        if mapped and mapped[0][0] == "dbo":
+            done.append(f"{login}: database owner")
+            continue
+        statements = [] if mapped else [f"CREATE USER [{login}] FOR LOGIN [{login}];"]
+        statements += [f"ALTER ROLE [{role}] ADD MEMBER [{login}];" for role in roles]
+        conn = _connect(_warehouse())
+        try:
+            cur = conn.cursor()
+            for stmt in statements:  # fixed names from _ENV_USERS, never input
+                cur.execute(stmt)
+        finally:
+            conn.close()
+        done.append(f"{login}: user, {', '.join(roles)}")
+    return done
+
+
 def signoff_evidence(env: str, branch: str, sha: str) -> dict[str, Any]:
     """What a UAT sign-off of BRANCH@SHA rests on (brief §9.2): the latest applied deployment
     of ENV succeeded and its composition holds BRANCH at SHA, and the latest ETL batch started
@@ -477,6 +512,9 @@ def main(argv: list[str]) -> int:
         evidence = signoff_evidence(args[0], args[1], args[2])
         print(json.dumps(evidence, default=str, indent=2))
         return 1 if evidence["reasons"] else 0
+    elif cmd == "ensure-users":
+        for line in ensure_users():
+            print(line)
     elif cmd == "fingerprint":
         print(json.dumps(fingerprint(), indent=2))
     elif cmd == "totals":
