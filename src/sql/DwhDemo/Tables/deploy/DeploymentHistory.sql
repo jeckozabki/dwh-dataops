@@ -32,8 +32,11 @@ CREATE TABLE [deploy].[DeploymentHistory]
     -- list is normalised by the engine and would make every publish drop and re-create them.
     CONSTRAINT [CK_DeploymentHistory_Action] CHECK ([Action] = 'adopt' OR [Action] = 'rollback' OR [Action] = 'deploy'),
     CONSTRAINT [CK_DeploymentHistory_Status] CHECK ([Status] = 'Failed' OR [Status] = 'Succeeded'),
+    -- uat = UAT 1 (its original name, kept so its history stays one chain), uat2 = UAT 2,
+    -- rc = release-candidate database (brief §9.3, §9.6; scripts/lib.sh env_history_name).
     CONSTRAINT [CK_DeploymentHistory_Environment]
-        CHECK ([Environment] = 'test' OR [Environment] = 'uat' OR [Environment] = 'ci' OR [Environment] = 'dev'),
+        CHECK ([Environment] = 'rc' OR [Environment] = 'uat2' OR [Environment] = 'test' OR [Environment] = 'uat'
+               OR [Environment] = 'ci' OR [Environment] = 'dev'),
     CONSTRAINT [CK_DeploymentHistory_Completed] CHECK ([CompletedAtUtc] >= [StartedAtUtc])
 );
 GO

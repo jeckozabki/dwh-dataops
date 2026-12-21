@@ -26,7 +26,7 @@ uat_has_history() {
 archive_has_current() {
     local ref
     ref="$(./scripts/sql.sh uat "SET NOCOUNT ON; SELECT TOP (1) DeploymentRef FROM DwhDemo.deploy.DeploymentHistory WHERE SchemaApplied = 1 ORDER BY DeploymentId DESC" | tail -1 | tr -d '[:space:]')"
-    [[ -n "$ref" ]] && ./scripts/runner.sh archive 2>/dev/null | grep -qx "$ref"
+    [[ -n "$ref" ]] && ./scripts/runner.sh archive uat1 2>/dev/null | grep -qx "  $ref"
 }
 
 case "${1:-}" in

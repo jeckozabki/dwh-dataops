@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the dev and UAT SQL Server containers and wait until both are healthy.
+# Start the dev, UAT and RC SQL Server containers and wait until they are healthy.
 source "$(dirname "$0")/lib.sh"
 
 TIMEOUT="${UP_TIMEOUT:-120}"
@@ -15,7 +15,7 @@ fi
 start=$(date +%s)
 compose up -d
 
-for ctr in dwh-sqlserver-dev dwh-sqlserver-uat; do
+for ctr in dwh-sqlserver-dev dwh-sqlserver-uat dwh-sqlserver-rc; do
     while :; do
         status="$(docker inspect -f '{{.State.Health.Status}}' "$ctr" 2>/dev/null || echo missing)"
         [[ "$status" == "healthy" ]] && break

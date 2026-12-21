@@ -21,7 +21,7 @@ Work on a `feature/*` branch created from `develop`. Read `CLAUDE.md` and, for a
 - **Source references:** use `[$(SourceDatabase)]`, never a hard-coded `AdventureWorks2022`.
 
 ## 3. Version
-Bump `<DacVersion>` in `src/sql/DwhDemo/DwhDemo.sqlproj`: minor for features, patch for fixes. The deployment history and the rollback reports show it.
+Do **not** change `<DacVersion>` on a feature branch (brief §9.1): parallel features would conflict on it. `develop` carries the next release's version, and the version is set when a release branch is cut. Deployments are told apart by commit and deployment ref, not by version.
 
 ## 4. Verify, in this order, and report the real output
 ```bash

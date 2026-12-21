@@ -60,7 +60,7 @@ def database_exists(settings: Settings, name: str) -> bool:
 
 
 def assert_test_instance(settings: Settings) -> None:
-    """Refuse to continue on anything that looks like dev, UAT or a real source."""
+    """Refuse to continue on anything that looks like dev, UAT, RC or a real source."""
     for name in REAL_SOURCE_DBS:
         if database_exists(settings, name):
             raise NotATestInstanceError(
@@ -70,12 +70,13 @@ def assert_test_instance(settings: Settings) -> None:
         with cursor(settings, WAREHOUSE_DB) as cur:
             cur.execute(
                 "IF OBJECT_ID('deploy.DeploymentHistory') IS NULL SELECT 0 "
-                "ELSE SELECT COUNT(*) FROM deploy.DeploymentHistory WHERE Environment = 'uat'"
+                "ELSE SELECT COUNT(*) FROM deploy.DeploymentHistory "
+                "WHERE Environment IN ('uat', 'uat2', 'rc')"
             )
             row = cur.fetchone()
         if row and row[0]:
             raise NotATestInstanceError(
-                f"{settings.describe()} has UAT deployment history; refusing"
+                f"{settings.describe()} has UAT or RC deployment history; refusing"
             )
 
 

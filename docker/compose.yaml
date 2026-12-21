@@ -20,10 +20,11 @@ services:
   volume-perms:
     image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04}
     user: root
-    entrypoint: ["chown", "10001:10001", "/backup/dev", "/backup/uat"]
+    entrypoint: ["chown", "10001:10001", "/backup/dev", "/backup/uat", "/backup/rc"]
     volumes:
       - mssql-dev-backup:/backup/dev
       - mssql-uat-backup:/backup/uat
+      - mssql-rc-backup:/backup/rc
     restart: "no"
 
   sqlserver-dev:
@@ -75,6 +76,36 @@ services:
         bind:
           create_host_path: false
 
+  # Release-candidate instance (brief §9.6, ADR 0007): RC is deployed only from release candidate
+  # tags and is kept at the production version between releases. A separate instance, because
+  # the UAT logins hold server-level read grants (ADR 0005) that would reach an RC database on
+  # the UAT instance. On the dwh-uat network so that the local runner's jobs reach it.
+  sqlserver-rc:
+    <<: *mssql
+    container_name: dwh-sqlserver-rc
+    depends_on:
+      volume-perms:
+        condition: service_completed_successfully
+    hostname: sqlserver-rc
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_RC_SA_PASSWORD:?run scripts/init-env.sh}
+    ports:
+      - "127.0.0.1:${MSSQL_RC_PORT:-14333}:1433"
+    networks:
+      - default
+      - dwh-uat
+    volumes:
+      - mssql-rc-data:/var/opt/mssql
+      - mssql-rc-backup:/var/opt/mssql/backup
+      - type: bind
+        source: ../.data/samples
+        target: /var/opt/mssql/samples
+        read_only: true
+        bind:
+          create_host_path: false
+
   # Ephemeral instance for automated tests (make test): opt-in profile, no volumes, so
   # `docker compose rm -sfv` leaves nothing behind. Mirrors the CI service container.
   sqlserver-test:
@@ -108,7 +139,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 
 networks:
-  # Pre-created by scripts/up.sh; the local GitLab runner (M9) attaches to it to reach UAT.
+  # Pre-created by scripts/up.sh; the local GitLab runner (M9) attaches to it to reach UAT and RC.
   dwh-uat:
     external: true
 
@@ -117,10 +148,13 @@ volumes:
   mssql-dev-backup:
   mssql-uat-data:
   mssql-uat-backup:
+  mssql-rc-data:
+  mssql-rc-backup:
   # Runner configuration, including its authentication token (never in the repository).
   runner-config:
     name: dwh-runner-config
-  # UAT deployment archive (dacpacs, reports, rollback scripts): rollbacks need it. Fixed name,
-  # because the runner mounts it into job containers by name.
+  # Deployment archive of UAT 1, UAT 2 and RC (dacpacs, reports, rollback scripts), one directory
+  # per environment: rollbacks need it. Fixed name, because the runner mounts it into job
+  # containers by name.
   uat-deployments:
     name: dwh-uat-deployments

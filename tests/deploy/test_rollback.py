@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import mssql_python
 import pytest
 
 from dwh_etl.config import Settings
@@ -256,3 +257,54 @@ def test_07_baseline_rollback_drops_the_database(
 def test_08_wrong_server_is_refused(env: dict[str, str]) -> None:
     result = _deploy({**env, "DEPLOY_EXPECTED_SERVER": "sqlserver-uat"})
     assert result.returncode == 1 and "refusing" in result.stderr
+
+
+def _server_name(test_instance: Settings) -> str:
+    name: str = Db(test_instance, "master").scalar(
+        "SELECT CAST(SERVERPROPERTY('MachineName') AS NVARCHAR(128))"
+    )
+    return name
+
+
+def test_09_wrong_database_is_refused(env: dict[str, str], db: Db, test_instance: Settings) -> None:
+    """UAT 1 and UAT 2 share an instance: the server check alone cannot tell them apart."""
+    history = _history(db)
+    for named_env, wanted in (("uat2", "DwhDemo_UAT2"), ("uat1", "DwhDemo"), ("rc", "DwhDemo")):
+        # The server check is satisfied by the override; the database check must refuse.
+        result = _run(
+            ["scripts/deploy.sh", named_env],
+            {**env, "DEPLOY_EXPECTED_SERVER": _server_name(test_instance)},
+        )
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"target database is '{DB}', expected '{wanted}'; refusing" in result.stderr
+        rolled = _run(
+            ["scripts/rollback.sh", named_env, "any-ref", "--confirm"],
+            {**env, "CONFIRM_DATABASE": DB},
+        )
+        assert rolled.returncode != 0
+    assert _history(db) == history, "nothing may be recorded or changed"
+
+
+def test_10_wrong_instance_is_refused(env: dict[str, str]) -> None:
+    """Without the override, uat2 and rc expect their own instances (sqlserver-uat / -rc)."""
+    for named_env, server in (("uat2", "sqlserver-uat"), ("rc", "sqlserver-rc")):
+        result = _run(["scripts/deploy.sh", named_env], {**env, "DWH_DATABASE": "DwhDemo"})
+        assert result.returncode == 1
+        assert f"expected '{server}'; refusing" in result.stderr
+
+
+def test_11_history_accepts_the_shared_environments(db: Db) -> None:
+    """deploy.DeploymentHistory records uat (UAT 1), uat2 and rc, and nothing else."""
+    insert = (
+        "INSERT INTO deploy.DeploymentHistory (Environment, Action, DeploymentRef, DacVersion, "
+        "DacpacSha256, Status, SchemaApplied, StartedAtUtc) "
+        "VALUES (?, 'deploy', 'test-11', '0.0.0', REPLICATE('0', 64), 'Failed', 0, "
+        "SYSUTCDATETIME())"
+    )
+    try:
+        for name in ("uat", "uat2", "rc"):
+            db.execute(insert, name)
+        with pytest.raises(mssql_python.Error, match="CK_DeploymentHistory_Environment"):
+            db.execute(insert, "prod")
+    finally:
+        db.execute("DELETE FROM deploy.DeploymentHistory WHERE DeploymentRef = 'test-11'")

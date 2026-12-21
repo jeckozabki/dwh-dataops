@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat rollback-uat deploy-history uat-logins runner-up runner-register runner-status runner-down uat-archive
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat rollback-uat deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -39,30 +39,32 @@ COMPOSE := docker compose -f docker/compose.yaml --env-file docker/.env
 env: ## Create docker/.env with generated passwords (never overwrites)
 	@./scripts/init-env.sh
 
-up: ## Start dev + UAT SQL Server containers and wait until healthy
+up: ## Start dev, UAT and RC SQL Server containers and wait until healthy
 	@./scripts/up.sh
 
 down: ## Stop containers (data volumes are kept)
 	$(COMPOSE) down
 
-restart: ## Restart both SQL Server containers
-	$(COMPOSE) restart sqlserver-dev sqlserver-uat
+restart: ## Restart the dev, UAT and RC SQL Server containers
+	$(COMPOSE) restart sqlserver-dev sqlserver-uat sqlserver-rc
 
 ps: ## Show container status
 	$(COMPOSE) ps
 
 logs: ## Tail SQL Server logs
-	$(COMPOSE) logs --tail=100 -f sqlserver-dev sqlserver-uat
+	$(COMPOSE) logs --tail=100 -f sqlserver-dev sqlserver-uat sqlserver-rc
 
 samples: up ## Download (checksum-verified) and restore AdventureWorks samples
 	@./scripts/restore-samples.sh dev
 	@./scripts/restore-samples.sh uat
+	@./scripts/restore-samples.sh rc
 
-db-check: ## Print sample database health summary for dev and UAT
+db-check: ## Print sample database health summary for dev, UAT and RC
 	@./scripts/check-db.sh dev
 	@./scripts/check-db.sh uat
+	@./scripts/check-db.sh rc
 
-db-connect: ## Verify Python (mssql-python) connectivity to both instances
+db-connect: ## Verify Python (mssql-python) connectivity to the dev, UAT and RC instances
 	@uv run python scripts/check_connection.py
 
 # --- Source model (M2) ---
@@ -105,19 +107,24 @@ test-db: ## Integration, DQ and smoke tests on a disposable SQL Server with fixt
 test-env-down: ## Remove the disposable test SQL Server (after KEEP=1)
 	$(COMPOSE) --profile test rm --stop --force --volumes sqlserver-test
 
-# --- Deployment with rollback scripts (M7) ---
-deploy-uat: build ## Break-glass: deploy to UAT from the host (normally the deploy-uat pipeline job)
-	@./scripts/deploy.sh uat $(DEPLOY_ARGS)
+# --- Deployment with rollback scripts (M7); environments uat1 (alias uat), uat2, rc (M11) ---
+ENV ?= uat1
 
-rollback-uat: ## Break-glass: apply a UAT rollback script from the host (normally the rollback-uat job): REF=<ref>
-	@./scripts/rollback.sh uat $(REF) --confirm
+deploy-uat: build ## Break-glass: deploy from the host (normally a pipeline job): ENV=uat1|uat2|rc
+	@./scripts/deploy.sh $(ENV) $(DEPLOY_ARGS)
 
-deploy-history: ## Show the UAT deployment history
-	@./scripts/sql.sh uat "SET NOCOUNT ON; IF DB_ID('DwhDemo') IS NULL SELECT 'DwhDemo not deployed' AS info ELSE SELECT DeploymentId, Action, Status, SchemaApplied AS Applied, DacVersion, PreviousDacVersion AS Prev, Reversible AS Rev, CompletedAtUtc, DeploymentRef FROM DwhDemo.deploy.DeploymentHistory ORDER BY DeploymentId"
+rollback-uat: ## Break-glass: apply a rollback script from the host (normally a pipeline job): ENV=.. REF=<ref>
+	@./scripts/rollback.sh $(ENV) $(REF) --confirm
+
+deploy-history: ## Show the deployment history of an environment: ENV=uat1|uat2|rc (default uat1)
+	@./scripts/deploy-history.sh $(ENV)
 
 # --- Local GitLab runner + UAT logins (M9) ---
 uat-logins: ## Create/update the dedicated UAT logins dwh_deployer and dwh_etl (idempotent)
 	@./scripts/sql-logins.sh uat
+
+rc-logins: ## Create/update the dedicated RC logins dwh_deployer and dwh_etl (idempotent)
+	@./scripts/sql-logins.sh rc
 
 runner-up: ## Start the local GitLab runner container (UAT jobs)
 	@./scripts/runner.sh up
@@ -131,5 +138,5 @@ runner-status: ## Show the runner's container, configuration and GitLab status
 runner-down: ## Stop the runner container (registration is kept)
 	@./scripts/runner.sh down
 
-uat-archive: ## List the UAT deployment archive, or export one: make uat-archive REF=<ref>
-	@./scripts/runner.sh archive $(REF)
+uat-archive: ## List the deployment archive (ENV=uat1|uat2|rc), or export one: make uat-archive ENV=.. REF=<ref>
+	@./scripts/runner.sh archive $(if $(REF),$(ENV),$(filter-out uat1,$(ENV))) $(REF)

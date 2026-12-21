@@ -10,8 +10,9 @@
 #   scripts/runner.sh protect-develop    protect the develop branch (Maintainers push/merge)
 #   scripts/runner.sh migrate-archive    copy a local UAT archive (.data/deployments/uat) into the
 #                                        runner's archive volume (existing entries are kept)
-#   scripts/runner.sh archive [REF]      list the archive volume, or export one deployment to
-#                                        .data/uat-archive-export/<REF> for reading
+#   scripts/runner.sh archive [ENV [REF]]  list the archive volume (all environments, or one:
+#                                        uat1|uat2|rc), or export one deployment to
+#                                        .data/uat-archive-export/<dir>/<REF> for reading
 #   scripts/runner.sh down               stop the runner (registration is kept)
 #   scripts/runner.sh unregister --confirm   remove the runner from GitLab and from this container
 #
@@ -141,15 +142,18 @@ migrate-archive)
     ;;
 
 archive)
-    ref="${1:-}"
+    # One directory per environment, named as in deploy.DeploymentHistory (uat1 -> uat).
+    envdir=""; [[ -z "${1:-}" ]] || envdir="$(env_history_name "$1")"
+    ref="${2:-}"
     if [[ -z "$ref" ]]; then
         docker run --rm --entrypoint sh -v "$ARCHIVE_VOLUME:/deployments:ro" "$(runner_image)" \
-            -c 'ls -1 /deployments/uat 2>/dev/null || echo "(empty)"'
+            -c 'for d in /deployments/${1:-*}/; do [ -d "$d" ] || continue; echo "$(basename "$d"):"; ls -1 "$d" | sed "s/^/  /"; done' \
+            sh "$envdir"
     else
         [[ "$ref" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid ref: $ref"
-        out="$REPO_ROOT/.data/uat-archive-export"; mkdir -p "$out"
+        out="$REPO_ROOT/.data/uat-archive-export/$envdir"; mkdir -p "$out"
         docker run --rm --entrypoint sh -v "$ARCHIVE_VOLUME:/deployments:ro" -v "$out:/out" "$(runner_image)" \
-            -c "test -d /deployments/uat/$ref && cp -a /deployments/uat/$ref /out/ && chown -R $(id -u):$(id -g) /out/$ref"
+            -c "test -d /deployments/$envdir/$ref && cp -a /deployments/$envdir/$ref /out/ && chown -R $(id -u):$(id -g) /out/$ref"
         log "exported to ${out#"$REPO_ROOT"/}/$ref"
     fi
     ;;

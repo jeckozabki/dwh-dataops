@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 INSTANCES = {
     "dev": ("MSSQL_DEV_PORT", "MSSQL_DEV_SA_PASSWORD"),
     "uat": ("MSSQL_UAT_PORT", "MSSQL_UAT_SA_PASSWORD"),
+    "rc": ("MSSQL_RC_PORT", "MSSQL_RC_SA_PASSWORD"),
 }
 
 

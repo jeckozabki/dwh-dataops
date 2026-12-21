@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Controlled deployment of DwhDemo.dacpac with a generated rollback script (brief §10).
 #
-#   scripts/deploy.sh <uat|test> [--dacpac FILE] [--allow-irreversible] [--adopt]
+#   scripts/deploy.sh <uat1|uat2|rc|test> [--dacpac FILE] [--allow-irreversible] [--adopt]
+#   (uat is an alias of uat1; environments are defined in scripts/lib.sh)
 #
 # Steps: verify target -> find the current version (archived dacpac of the last applied
 # deployment) and check for drift -> deploy report + forward script -> classify reversible /
@@ -12,7 +13,7 @@
 # Never rolls back automatically: on failure it prints the rollback command for a human.
 # First deployment into a missing database is a baseline (its rollback drops the database).
 # --adopt registers an existing, history-less database that already equals the dacpac.
-# Archive: ${DEPLOY_ARCHIVE_DIR:-.data/deployments}/<env>/<ref>/
+# Archive: ${DEPLOY_ARCHIVE_DIR:-.data/deployments}/<history name>/<ref>/ (uat1 -> uat)
 source "$(dirname "$0")/lib.sh"
 
 env="${1:-}"; shift || true
@@ -30,22 +31,20 @@ profile="$(deploy_profile "$env")"
 [[ -f "$(dirname "$dacpac")/AdventureWorksSource.dacpac" ]] || die "AdventureWorksSource.dacpac must sit next to $dacpac"
 ensure_dwh_env "$env"
 database="$DWH_DATABASE"
+henv="$(env_history_name "$env")"   # deploy.DeploymentHistory.Environment and archive directory
 started="$(date -u +%Y-%m-%dT%H:%M:%S.000)"
 commit="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)"
 dirty=""; git -C "$REPO_ROOT" diff --quiet HEAD 2>/dev/null || dirty="-dirty"
 ref="$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:8}${dirty}"
-root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$env"
+root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$henv"
 dir="$root/$ref"
 mkdir -p "$dir/previous"
 
 # 1. Target verification -------------------------------------------------------------------
-server="$(dtool server-name)"
-[[ "$server" == "$(expected_server "$env")" ]] \
-    || die "[$env] target reports server '$server', expected '$(expected_server "$env")'; refusing"
-log "[$env] target verified: server $server, database $database"
+verify_target "$env"
 
 # 2. Current version and drift -------------------------------------------------------------
-dtool state "$env" > "$dir/state-before.json"
+dtool state "$henv" > "$dir/state-before.json"
 new_info="$(dtool dacinfo "$dacpac")"; echo "$new_info" > "$dir/dacinfo.json"
 new_version="$(jget "$dir/dacinfo.json" version)"; new_sha="$(jget "$dir/dacinfo.json" sha256)"
 cp "$dacpac" "$(dirname "$dacpac")/AdventureWorksSource.dacpac" "$dir/"
@@ -56,7 +55,7 @@ manifest() {  # write deployment.json from the variables collected so far
     python3 - "$dir/deployment.json" <<PY
 import json, sys
 json.dump({k: v for k, v in {
-    "environment": "$env", "action": "$action", "ref": "$ref", "database": "$database",
+    "environment": "$henv", "action": "$action", "ref": "$ref", "database": "$database",
     "version": "$new_version", "sha256": "$new_sha",
     "previous_version": "${prev_version:-}" or None, "previous_sha256": "${prev_sha:-}" or None,
     "deploy_report_sha256": "${report_sha:-}" or None,

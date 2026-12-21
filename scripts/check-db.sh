@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print a health summary of the sample databases in a project container.
-# Usage: scripts/check-db.sh <dev|uat>
+# Usage: scripts/check-db.sh <dev|uat|rc>
 source "$(dirname "$0")/lib.sh"
 env="${1:-}"; container_for "$env" >/dev/null
 

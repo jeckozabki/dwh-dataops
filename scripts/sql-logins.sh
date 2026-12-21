@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# Create or update the dedicated SQL logins of an environment (idempotent). Run as SA through
+# Create or update the dedicated SQL logins of an instance (idempotent). Run as SA through
 # the container; passwords travel as environment variables, never on a command line.
-#   dwh_deployer  db_owner in DwhDemo                      -> deployments, rollbacks, smoke tests
-#   dwh_etl       etl_executor + dw_reader in DwhDemo      -> ETL runs (dwh-etl run / dq / status)
+#   dwh_deployer  db_owner in each warehouse database      -> deployments, rollbacks, smoke tests
+#   dwh_etl       etl_executor + dw_reader in each one     -> ETL runs (dwh-etl run / dq / status)
+# Warehouse databases per instance: uat -> DwhDemo (UAT 1), DwhDemo_UAT2 (UAT 2); rc -> DwhDemo;
+# test -> DwhDemo. Each instance has its own passwords, so UAT credentials cannot change RC.
 # Both also get CONNECT ANY DATABASE + SELECT ALL USER SECURABLES: read-only access to the
 # source database without creating a user inside it (the Microsoft sample databases are never
 # modified). Nothing here writes to AdventureWorks*.
 # Passwords: MSSQL_<ENV>_DEPLOYER_PASSWORD / MSSQL_<ENV>_ETL_PASSWORD from the environment,
 # else from docker/.env.
-# Usage: scripts/sql-logins.sh <uat|test>
+# Usage: scripts/sql-logins.sh <uat|rc|test>
 source "$(dirname "$0")/lib.sh"
 
-env="${1:?usage: sql-logins.sh <uat|test>}"
-[[ "$env" == uat || "$env" == test ]] || die "logins are managed for uat and test only"
+env="${1:?usage: sql-logins.sh <uat|rc|test>}"
+case "$env" in
+    uat)     DATABASES="DwhDemo DwhDemo_UAT2" ;;
+    rc|test) DATABASES="DwhDemo" ;;
+    *)       die "logins are managed for the uat, rc and test instances only" ;;
+esac
+export DATABASES
 upper="$(tr '[:lower:]' '[:upper:]' <<<"$env")"
 dep_key="MSSQL_${upper}_DEPLOYER_PASSWORD"; etl_key="MSSQL_${upper}_ETL_PASSWORD"
 DEPLOYER_PW="${!dep_key:-$(env_value "$dep_key")}"
@@ -21,9 +28,12 @@ ETL_PW="${!etl_key:-$(env_value "$etl_key")}"
 [[ "$DEPLOYER_PW$ETL_PW" != *"'"* ]] || die "passwords must not contain single quotes"
 export DEPLOYER_PW ETL_PW
 ctr="$(container_for "$env")"
+# sqlcmd reads environment variables as scripting variables: $(DB_VALUES) below is the list of
+# warehouse databases as a VALUES literal, built here from the fixed names above.
+DB_VALUES="$(printf "(N'%s')," $DATABASES)"; DB_VALUES="${DB_VALUES%,}"; export DB_VALUES
 
 log "[$env] logins dwh_deployer, dwh_etl"
-docker exec -i -e DEPLOYER_PW -e ETL_PW "$ctr" bash -c \
+docker exec -i -e DEPLOYER_PW -e ETL_PW -e DB_VALUES "$ctr" bash -c \
     'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" exec /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b -I -h -1 -W' <<'SQL'
 SET NOCOUNT ON;
 IF SUSER_ID(N'dwh_deployer') IS NULL
@@ -39,18 +49,28 @@ GRANT SELECT ALL USER SECURABLES TO [dwh_deployer];
 GRANT CONNECT ANY DATABASE TO [dwh_etl];
 GRANT SELECT ALL USER SECURABLES TO [dwh_etl];
 GO
-IF DB_ID(N'DwhDemo') IS NULL
+DECLARE @db SYSNAME, @sql NVARCHAR(MAX);
+DECLARE dbs CURSOR LOCAL FAST_FORWARD FOR SELECT name FROM (VALUES $(DB_VALUES)) AS d (name);
+OPEN dbs;
+FETCH NEXT FROM dbs INTO @db;
+WHILE @@FETCH_STATUS = 0
 BEGIN
-    PRINT 'DwhDemo does not exist yet: database users are created after its first deployment';
-    RETURN;
-END;
-EXEC (N'USE [DwhDemo];
+    IF DB_ID(@db) IS NULL
+        PRINT @db + ' does not exist yet: its users are created after its first deployment (re-run this script)';
+    ELSE
+    BEGIN
+        SET @sql = N'USE ' + QUOTENAME(@db) + N';
 IF USER_ID(N''dwh_deployer'') IS NULL CREATE USER [dwh_deployer] FOR LOGIN [dwh_deployer];
 IF USER_ID(N''dwh_etl'') IS NULL CREATE USER [dwh_etl] FOR LOGIN [dwh_etl];
 ALTER ROLE [db_owner] ADD MEMBER [dwh_deployer];
 ALTER ROLE [etl_executor] ADD MEMBER [dwh_etl];
-ALTER ROLE [dw_reader] ADD MEMBER [dwh_etl];');
-PRINT 'DwhDemo users and role memberships in place';
+ALTER ROLE [dw_reader] ADD MEMBER [dwh_etl];';
+        EXEC (@sql);
+        PRINT @db + ': users and role memberships in place';
+    END;
+    FETCH NEXT FROM dbs INTO @db;
+END;
+CLOSE dbs; DEALLOCATE dbs;
 GO
 SELECT p.name, STRING_AGG(sp.permission_name, ', ') WITHIN GROUP (ORDER BY sp.permission_name)
 FROM sys.server_principals AS p
