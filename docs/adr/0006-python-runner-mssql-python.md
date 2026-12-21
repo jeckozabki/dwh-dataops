@@ -9,5 +9,5 @@
 - Configuration comes only from `DWH_*` environment variables.
 
 **Consequences.**
-- One code path serves `make etl`, the tests, CI and `etl-uat`. Unit tests cover the orchestration without a database.
+- One code path serves `make etl`, the tests, CI, `etl-uatN` and the RC verification. Unit tests cover the orchestration without a database.
 - Logic changes are SQL project changes, with the same review, tests and rollback scripts as schema changes.

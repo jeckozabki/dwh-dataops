@@ -44,3 +44,6 @@ reports/
 # --- Claude Code local settings ---
 .claude/settings.local.json
 /release/
+
+# GitLab Pages build output (make site)
+/public/

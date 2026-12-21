@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Controlled deployment of DwhDemo.dacpac with a generated rollback script (brief §10).
 #
-#   scripts/deploy.sh <uat|test> [--dacpac FILE] [--allow-irreversible] [--adopt]
+#   scripts/deploy.sh <uat1|uat2|rc|test> [--dacpac FILE] [--composition FILE]
+#                     [--allow-irreversible] [--adopt] [--expect-report FILE]
+#   (uat is an alias of uat1; environments are defined in scripts/lib.sh)
+#   --composition: the dacpac is a shared-UAT composition (scripts/compose-uat.sh); the JSON is
+#   archived and recorded in deploy.DeploymentHistory.Composition.
+#   --expect-report: a release package's offline deploy report (previous release -> this one).
+#   Before publishing, the target's own report must list the same operations, so RC runs the
+#   change production will run (brief §9.6 step 4); otherwise nothing is published (exit 1).
 #
 # Steps: verify target -> find the current version (archived dacpac of the last applied
 # deployment) and check for drift -> deploy report + forward script -> classify reversible /
@@ -12,16 +19,19 @@
 # Never rolls back automatically: on failure it prints the rollback command for a human.
 # First deployment into a missing database is a baseline (its rollback drops the database).
 # --adopt registers an existing, history-less database that already equals the dacpac.
-# Archive: ${DEPLOY_ARCHIVE_DIR:-.data/deployments}/<env>/<ref>/
+# Archive: ${DEPLOY_ARCHIVE_DIR:-.data/deployments}/<history name>/<ref>/ (uat1 -> uat)
 source "$(dirname "$0")/lib.sh"
 
 env="${1:-}"; shift || true
-dacpac="$REPO_ROOT/artifacts/dacpac/DwhDemo.dacpac"; allow_irreversible=0; adopt=0
+dacpac="$REPO_ROOT/artifacts/dacpac/DwhDemo.dacpac"; allow_irreversible=0; adopt=0; composition=""
+expect_report=""
 while (( $# )); do
     case "$1" in
         --dacpac) dacpac="$(realpath "$2")"; shift 2 ;;
+        --composition) composition="$(realpath "$2")"; shift 2 ;;
         --allow-irreversible) allow_irreversible=1; shift ;;
         --adopt) adopt=1; shift ;;
+        --expect-report) expect_report="$(realpath "$2")"; shift 2 ;;
         *) die "unknown option: $1" ;;
     esac
 done
@@ -30,22 +40,24 @@ profile="$(deploy_profile "$env")"
 [[ -f "$(dirname "$dacpac")/AdventureWorksSource.dacpac" ]] || die "AdventureWorksSource.dacpac must sit next to $dacpac"
 ensure_dwh_env "$env"
 database="$DWH_DATABASE"
+henv="$(env_history_name "$env")"   # deploy.DeploymentHistory.Environment and archive directory
 started="$(date -u +%Y-%m-%dT%H:%M:%S.000)"
 commit="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)"
 dirty=""; git -C "$REPO_ROOT" diff --quiet HEAD 2>/dev/null || dirty="-dirty"
 ref="$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:8}${dirty}"
-root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$env"
+root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$henv"
 dir="$root/$ref"
 mkdir -p "$dir/previous"
+if [[ -n "$composition" ]]; then
+    [[ -f "$composition" ]] || die "composition not found: $composition"
+    cp "$composition" "$dir/composition.json"
+fi
 
 # 1. Target verification -------------------------------------------------------------------
-server="$(dtool server-name)"
-[[ "$server" == "$(expected_server "$env")" ]] \
-    || die "[$env] target reports server '$server', expected '$(expected_server "$env")'; refusing"
-log "[$env] target verified: server $server, database $database"
+verify_target "$env"
 
 # 2. Current version and drift -------------------------------------------------------------
-dtool state "$env" > "$dir/state-before.json"
+dtool state "$henv" > "$dir/state-before.json"
 new_info="$(dtool dacinfo "$dacpac")"; echo "$new_info" > "$dir/dacinfo.json"
 new_version="$(jget "$dir/dacinfo.json" version)"; new_sha="$(jget "$dir/dacinfo.json" sha256)"
 cp "$dacpac" "$(dirname "$dacpac")/AdventureWorksSource.dacpac" "$dir/"
@@ -54,9 +66,10 @@ has_history="$(jget "$dir/state-before.json" history)"
 
 manifest() {  # write deployment.json from the variables collected so far
     python3 - "$dir/deployment.json" <<PY
-import json, sys
+import json, os, sys
+comp = "$dir/composition.json"
 json.dump({k: v for k, v in {
-    "environment": "$env", "action": "$action", "ref": "$ref", "database": "$database",
+    "environment": "$henv", "action": "$action", "ref": "$ref", "database": "$database",
     "version": "$new_version", "sha256": "$new_sha",
     "previous_version": "${prev_version:-}" or None, "previous_sha256": "${prev_sha:-}" or None,
     "deploy_report_sha256": "${report_sha:-}" or None,
@@ -66,6 +79,9 @@ json.dump({k: v for k, v in {
     "commit_sha": "$commit" or None, "pipeline_id": "${CI_PIPELINE_ID:-}" or None,
     "archive": "$dir", "status": "$status", "schema_applied": "${schema_applied:-0}" == "1",
     "started_at_utc": "$started", "notes": """${notes:-}""" or None,
+    "composition": json.load(open(comp)) if os.path.exists(comp) else None,
+    # The composition this deployment replaces: a rollback restores it (rollback.sh).
+    "previous_composition": json.load(open("$dir/state-before.json")).get("composition"),
 }.items()}, open(sys.argv[1], "w"), indent=2)
 PY
 }
@@ -103,8 +119,14 @@ else
         die "[$env] drift: the database no longer equals version $prev_version; a rollback script would not be exact. Investigate before deploying."
     fi
     if [[ "$prev_sha" == "$new_sha" ]]; then
-        log "[$env] version $new_version (same dacpac) is already deployed; nothing to do"
-        touch "$dir/NOTHING_TO_DEPLOY"; exit 0
+        # A composition can change without changing the schema (a feature's non-SQL commit, or
+        # a feature that dropped out after its merge). It must still be recorded, because the
+        # sign-off checks the composition that is deployed.
+        if [[ -z "$composition" ]] || dtool same-composition "$dir/state-before.json" "$dir/composition.json"; then
+            log "[$env] version $new_version (same dacpac) is already deployed; nothing to do"
+            touch "$dir/NOTHING_TO_DEPLOY"; exit 0
+        fi
+        log "[$env] same schema, new composition: recording it (the publish changes nothing)"
     fi
 fi
 
@@ -122,6 +144,15 @@ if [[ -s "$dir/role-revokes.txt" ]]; then
       cat "$dir/role-revokes.sql"; } >> "$dir/deploy.sql"
 fi
 report_sha="$(sha256sum "$dir/deploy-report.xml" | cut -d' ' -f1)"
+if [[ -n "$expect_report" ]]; then
+    if ! dtool same-operations "$expect_report" "$dir/deploy-report.xml" > "$dir/expected-report-diff.txt"; then
+        sed 's/^/    /' "$dir/expected-report-diff.txt"
+        touch "$dir/BLOCKED"
+        die "[$env] the target would not get the release package's changes (above): is it at the package's previous release, without drift? Nothing was published."
+    fi
+    sed 's/^/    /' "$dir/expected-report-diff.txt"
+    log "[$env] the target's changes equal the release package's forward script"
+fi
 report_operations "$dir/deploy-report.xml" | sed 's/^/    /' || true
 [[ -s "$dir/role-revokes.txt" ]] && sed 's/^/      Revoke (role permission): /' "$dir/role-revokes.txt"
 dtool classify "$dir/deploy-report.xml" > "$dir/classification.json"
@@ -205,6 +236,11 @@ if ! assert_target_matches "$dacpac" "$profile" "$dir/verify.xml"; then
     die "[$env] target differs from the dacpac after publishing (see $dir/verify.xml)"
 fi
 schema_applied=1
+if [[ "${baseline:-0}" == "1" ]]; then
+    # A new database has no environment users yet (they are not part of the project).
+    log "[$env] environment users in the new database"
+    dtool ensure-users | sed 's/^/    /'
+fi
 
 # 7. Smoke tests -------------------------------------------------------------------------------
 log "[$env] smoke tests"

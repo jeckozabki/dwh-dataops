@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Apply the rollback script of a deployment (human-approved only; never run automatically).
 #
-#   scripts/rollback.sh <uat|test> <deployment-ref> --confirm
+#   scripts/rollback.sh <uat1|uat2|rc|test> <deployment-ref> --confirm   (uat = uat1)
 #
 # The operator must also type the database name (or set CONFIRM_DATABASE to it, e.g. in a
 # manual CI job). Checks before applying:
@@ -14,8 +14,9 @@ source "$(dirname "$0")/lib.sh"
 
 env="${1:-}"; ref="${2:-}"; confirm="${3:-}"
 profile="$(deploy_profile "$env")"
-[[ -n "$ref" ]] || die "usage: scripts/rollback.sh <uat|test> <deployment-ref> --confirm"
-root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$env"
+[[ -n "$ref" ]] || die "usage: scripts/rollback.sh <uat1|uat2|rc|test> <deployment-ref> --confirm"
+henv="$(env_history_name "$env")"
+root="${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$henv"
 src="$root/$ref"
 [[ -f "$src/deployment.json" && -f "$src/rollback.sql" ]] || die "no archived deployment $ref in ${root#"$REPO_ROOT"/}"
 [[ "$(jget "$src/deployment.json" action)" == "deploy" ]] || die "$ref is not a deployment"
@@ -47,11 +48,10 @@ if [[ -z "$typed" ]]; then
 fi
 [[ "$typed" == "$database" ]] || die "confirmation did not match; nothing was changed"
 
-server="$(dtool server-name)"
-[[ "$server" == "$(expected_server "$env")" ]] || die "[$env] target reports server '$server'; refusing"
+verify_target "$env"
 
 started="$(date -u +%Y-%m-%dT%H:%M:%S.000)"
-dtool state "$env" > "$src/state-before-rollback.json"
+dtool state "$henv" > "$src/state-before-rollback.json"
 [[ "$(jget "$src/state-before-rollback.json" ref)" == "$ref" ]] \
     || die "[$env] $ref is not the current version (current: $(jget "$src/state-before-rollback.json" ref)); only the latest deployment can be rolled back"
 assert_target_matches "$src/DwhDemo.dacpac" "$profile" "$src/rollback-precheck.xml" \
@@ -83,13 +83,16 @@ python3 - "$dir/deployment.json" <<PY
 import json, sys
 src = json.load(open("$src/deployment.json"))
 json.dump({
-    "environment": "$env", "action": "rollback", "ref": "$ref_rb", "database": "$database",
+    "environment": "$henv", "action": "rollback", "ref": "$ref_rb", "database": "$database",
     "version": src["previous_version"], "sha256": src["previous_sha256"],
     "previous_version": src["version"], "previous_sha256": src["sha256"],
     "rollback_script_sha256": src["rollback_script_sha256"],
     "commit_sha": src.get("commit_sha"), "pipeline_id": "${CI_PIPELINE_ID:-}" or None,
     "archive": "$dir", "status": "$status", "schema_applied": True,
     "started_at_utc": "$started", "notes": "$notes",
+    # A shared UAT database returns to the composition it had before the rolled-back deployment;
+    # without it the next compose-uat.sh would start from develop alone.
+    "composition": src.get("previous_composition"),
 }, open(sys.argv[1], "w"), indent=2)
 PY
 id="$(dtool record "$dir/deployment.json")"

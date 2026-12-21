@@ -12,15 +12,52 @@ die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 compose() { docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"; }
 
-# Map an environment name to its container.
-container_for() {
+# ---------------------------------------------------------------------------------------------
+# Environments (brief §9.3, ADR 0007). An *instance* is a SQL Server container; a *deployment
+# environment* is one warehouse database on an instance:
+#
+#   env    instance  database        history/archive name   notes
+#   dev    dev       DwhDemo         -                       scripts/publish.sh only
+#   uat1   uat       DwhDemo         uat                     the original UAT (alias: uat)
+#   uat2   uat       DwhDemo_UAT2    uat2
+#   rc     rc        DwhDemo         rc                      release candidates
+#   test   test      $DWH_DATABASE   test                    disposable; scratch databases
+#
+# UAT 1 keeps the name "uat" in deploy.DeploymentHistory and in the archive, so its history
+# from before UAT 2 existed stays one continuous chain.
+# ---------------------------------------------------------------------------------------------
+ENVIRONMENTS="dev uat1 uat2 rc test"
+
+env_instance() {
     case "${1:-}" in
-        dev) echo "dwh-sqlserver-dev" ;;
-        uat) echo "dwh-sqlserver-uat" ;;
-        test) echo "dwh-sqlserver-test" ;;
-        *)   die "unknown environment '${1:-}' (expected: dev|uat|test)" ;;
+        dev) echo dev ;;
+        uat|uat1|uat2) echo uat ;;
+        rc) echo rc ;;
+        test) echo test ;;
+        *) die "unknown environment '${1:-}' (expected one of: $ENVIRONMENTS)" ;;
     esac
 }
+
+env_database() {
+    local instance; instance="$(env_instance "$1")" || exit 1
+    case "$instance/$1" in
+        uat/uat2) echo DwhDemo_UAT2 ;;
+        test/test) echo "${DWH_DATABASE:-DwhDemo}" ;;
+        *) echo DwhDemo ;;
+    esac
+}
+
+# Name used in deploy.DeploymentHistory.Environment and as the archive directory.
+env_history_name() {
+    env_instance "$1" >/dev/null
+    case "$1" in
+        uat|uat1) echo uat ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# Map an environment (or instance) name to its container.
+container_for() { local instance; instance="$(env_instance "${1:-}")" || exit 1; echo "dwh-sqlserver-$instance"; }
 
 # Run T-SQL read from stdin inside the container as sa.
 # The password is taken from the container's own environment, so it never
@@ -45,8 +82,7 @@ PRINCIPAL_EXCLUDES=("/p:ExcludeObjectTypes=Users;Logins")
 
 sqlpackage_target_args() {
     local env="$1" upper port pw
-    container_for "$env" >/dev/null
-    upper="$(tr '[:lower:]' '[:upper:]' <<<"$env")"
+    upper="$(env_instance "$env" | tr '[:lower:]' '[:upper:]')"
     port="$(grep "^MSSQL_${upper}_PORT=" "$ENV_FILE" | cut -d= -f2-)"
     pw="$(grep "^MSSQL_${upper}_SA_PASSWORD=" "$ENV_FILE" | cut -d= -f2-)"
     [[ -n "$port" && -n "$pw" ]] || die "missing MSSQL_${upper}_PORT/PASSWORD in docker/.env"
@@ -60,15 +96,15 @@ env_value() { grep "^$1=" "$ENV_FILE" | cut -d= -f2- || true; }
 # The runner itself never reads docker/.env; only these local wrappers do.
 export_dwh_env() {
     local env="$1" upper
-    container_for "$env" >/dev/null
-    upper="$(tr '[:lower:]' '[:upper:]' <<<"$env")"
+    upper="$(env_instance "$env" | tr '[:lower:]' '[:upper:]')"
     export DWH_SQL_HOST=127.0.0.1
     DWH_SQL_PORT="$(env_value "MSSQL_${upper}_PORT")"
     DWH_SQL_PASSWORD="$(env_value "MSSQL_${upper}_SA_PASSWORD")"
     [[ -n "$DWH_SQL_PORT" && -n "$DWH_SQL_PASSWORD" ]] \
         || die "missing MSSQL_${upper}_PORT/SA_PASSWORD in docker/.env (run scripts/init-env.sh)"
     export DWH_SQL_PORT DWH_SQL_PASSWORD
-    export DWH_SQL_USER=sa DWH_DATABASE=DwhDemo DWH_TRUST_SERVER_CERT=true
+    DWH_DATABASE="$(env_database "$env")"
+    export DWH_SQL_USER=sa DWH_DATABASE DWH_TRUST_SERVER_CERT=true
 }
 
 # Print the operations contained in a SqlPackage DeployReport XML; return 1 if there are any.
@@ -85,28 +121,42 @@ report_operations() {
 # ---------------------------------------------------------------------------------------------
 # Deployment helpers (scripts/deploy.sh, scripts/rollback.sh). Connection: DWH_SQL_* variables.
 # ---------------------------------------------------------------------------------------------
-DEPLOY_ENVS="uat test"
+DEPLOY_ENVS="uat1 uat2 rc test"
 
 deploy_profile() {
     case "$1" in
-        uat)  echo "$REPO_ROOT/deploy/profiles/uat.publish.xml" ;;
-        test) echo "$REPO_ROOT/deploy/profiles/ci.publish.xml" ;;
-        *)    die "deployments target only: $DEPLOY_ENVS (dev uses scripts/publish.sh)" ;;
+        uat|uat1|uat2) echo "$REPO_ROOT/deploy/profiles/uat.publish.xml" ;;
+        rc)            echo "$REPO_ROOT/deploy/profiles/rc.publish.xml" ;;
+        test)          echo "$REPO_ROOT/deploy/profiles/ci.publish.xml" ;;
+        *)             die "deployments target only: $DEPLOY_ENVS (dev uses scripts/publish.sh)" ;;
     esac
 }
 
 # Machine name the target server must report; guards against deploying to the wrong instance.
 expected_server() {
     if [[ -n "${DEPLOY_EXPECTED_SERVER:-}" ]]; then echo "$DEPLOY_EXPECTED_SERVER"; return; fi
-    case "$1" in
-        uat)  echo "sqlserver-uat" ;;
-        test) echo "sqlserver-test" ;;
-    esac
+    echo "sqlserver-$(env_instance "$1")"
+}
+
+# Verify the target: the server's machine name and, for named environments, the database.
+# Several environments share an instance (uat1, uat2), so the server alone is not enough.
+verify_target() {
+    local env="$1" server want
+    server="$(dtool server-name)"
+    [[ "$server" == "$(expected_server "$env")" ]] \
+        || die "[$env] target reports server '$server', expected '$(expected_server "$env")'; refusing"
+    if [[ "$env" != test ]]; then
+        want="$(env_database "$env")"
+        [[ "$DWH_DATABASE" == "$want" ]] \
+            || die "[$env] target database is '$DWH_DATABASE', expected '$want'; refusing"
+    fi
+    log "[$env] target verified: server $server, database $DWH_DATABASE"
 }
 
 # Use DWH_* from the environment (CI, runner); fall back to docker/.env for local containers.
 ensure_dwh_env() {
     if [[ -z "${DWH_SQL_HOST:-}" ]]; then export_dwh_env "$1"; fi
+    export DWH_DATABASE="${DWH_DATABASE:-DwhDemo}"
     DWH_TARGET=(/tsn:"$DWH_SQL_HOST,$DWH_SQL_PORT" /tu:"$DWH_SQL_USER" /tp:"$DWH_SQL_PASSWORD" /ttsc:True
                 /tdn:"${DWH_DATABASE:-DwhDemo}" "${PRINCIPAL_EXCLUDES[@]}")
 }

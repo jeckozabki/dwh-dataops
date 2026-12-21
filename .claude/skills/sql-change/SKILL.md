@@ -5,10 +5,13 @@ description: Make a change to the DwhDemo SQL Database Project (tables, views, p
 
 # Changing the DwhDemo SQL project
 
-Work on a `feature/*` branch created from `develop`. Read `CLAUDE.md` and, for anything non-trivial, the relevant part of `docs/architecture.md`.
+Work on a `feature/*` branch created from `develop` (a fix during a release: from `release/X.Y`). Read `CLAUDE.md` and, for anything non-trivial, the relevant part of `docs/architecture.md`.
+
+The branch carries its record `changes/<slug>.toml` (`changes/README.md`): target release, dependencies on other teams or features, and notes for testers.
 
 ## 1. Before editing
 - **Inspect, don't assume.** Read the existing object files, and check source columns against `docs/source-mapping.md` or the stub project `src/sql/AdventureWorksSource`. If the stub lacks a source column, regenerate it with `make source-stub` (it reads dev), never by hand.
+- **Who else changes these objects?** `make overlap REF=HEAD` (after a first commit) lists open branches that touch the same objects or their dependents. Talk to them before writing more.
 - **Will the change be reversible?** Adding columns, objects or grants is reversible. Dropping or narrowing a column or table loses data: `deploy.sh` blocks it with exit 4. Plan such changes as expand, migrate, contract (runbook §5) and say so in the MR.
 
 ## 2. Conventions
@@ -21,7 +24,7 @@ Work on a `feature/*` branch created from `develop`. Read `CLAUDE.md` and, for a
 - **Source references:** use `[$(SourceDatabase)]`, never a hard-coded `AdventureWorks2022`.
 
 ## 3. Version
-Bump `<DacVersion>` in `src/sql/DwhDemo/DwhDemo.sqlproj`: minor for features, patch for fixes. The deployment history and the rollback reports show it.
+Do **not** change `<DacVersion>` on a feature branch (brief §9.1): parallel features would conflict on it. `develop` carries the next release's version, and the version is set when a release branch is cut; only a `hotfix/*` sets its patch version. The `version-check` job warns if a feature changes it. Deployments are told apart by commit and deployment ref, not by version.
 
 ## 4. Verify, in this order, and report the real output
 ```bash
@@ -29,7 +32,8 @@ make build              # 0 warnings; warnings are errors. Never suppress one wi
 make lint-sql           # no new noqa or rule exclusions without a written reason
 make publish-dev        # read the DeployReport operations it prints
 make check-idempotent   # must print "(no operations)"
-make test               # lint, unit, and the DB suites on a disposable SQL Server (about 3 min)
+make test               # lint, unit, and the DB suites on a disposable SQL Server (about 10 min)
+make change-set REF=HEAD  # the objects changed, their dependents, what they read: for the MR
 ```
 - If totals in `tests/fixtures/expected_totals.json` must change, compute them **by hand** from `tests/fixtures/source_seed.sql`, never from ETL output.
 - New behaviour needs a test: `tests/integration` for loads, `tests/dq` for new checks, and a fixture row for each new data case.

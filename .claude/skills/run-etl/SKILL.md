@@ -1,6 +1,6 @@
 ---
 name: run-etl
-description: Run, check or rerun the warehouse ETL (dwh-etl run/dq/status) on dev, the test container or UAT, and interpret batches, step row counts, data-quality results and exit codes. Use when asked to load data, rerun a window, check ETL status or investigate a failed batch.
+description: Run, check or rerun the warehouse ETL (dwh-etl run/dq/status) on dev, the test container, UAT 1/2 or RC, and interpret batches, step row counts, data-quality results and exit codes. Use when asked to load data, rerun a window, check ETL status or investigate a failed batch.
 ---
 
 # Running the ETL
@@ -28,7 +28,8 @@ Each run is one batch over an order-date window.
 |---|---|---|
 | dev | `make etl FROM=2013-01-01 TO=2013-12-31`, `make etl-status` | Free to use. Full range: `FROM=2011-05-31 TO=2014-06-30` |
 | test | Run by `make test` | Fixture windows 2024-01 and 2024-02 only |
-| UAT | Manual GitLab job **`etl-uat`** in a `develop` pipeline (variables `ETL_FROM`, `ETL_TO`) | Runs as the `dwh_etl` login. **Ask the user before starting it.** |
+| UAT 1 / UAT 2 | Manual GitLab jobs **`etl-uat1`** / **`etl-uat2`** in a feature or `develop` pipeline (variables `ETL_FROM`, `ETL_TO`) | Runs as `dwh_etl`. A feature's sign-off needs a successful batch after its deployment. **Ask the user before starting it.** |
+| RC | Only inside **`rc-verify`** (the `deploy-rc` skill): a full batch and its rerun | Never run ad-hoc batches on RC: they change what the next verification compares |
 | any | `uv run dwh-etl status`, `uv run dwh-etl dq --from D1 --to D2` | `dq` writes a check batch but loads nothing |
 
 Starting a UAT job from the CLI, after approval:

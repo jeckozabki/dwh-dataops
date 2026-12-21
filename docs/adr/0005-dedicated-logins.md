@@ -1,5 +1,7 @@
 # 0005: Dedicated SQL logins with server-level read grants, no SA in pipelines
 
+**Status.** Accepted; amended by [ADR 0007](0007-release-branches-and-shared-uat.md). Both logins exist on the UAT and the RC instance, with separate passwords (`RC_*` variables). `dwh_deployer` is `db_owner` of each warehouse database, a member of `dbcreator` and has `VIEW ANY DEFINITION` (SqlPackage reads `model` to plan a new database), so a first deployment (UAT 2, RC, RC's baseline rehearsal) creates the database without SA; `deploy.sh` then adds the `dwh_etl` user. The last consequence below no longer applies.
+
 **Context.** The UAT jobs need credentials. SA would give the pipeline full control of the server. The ETL reads AdventureWorks2022, but the Microsoft sample databases must not be modified, so no database user can be created inside them.
 
 **Decision.** `scripts/sql-logins.sh` manages two logins per environment:

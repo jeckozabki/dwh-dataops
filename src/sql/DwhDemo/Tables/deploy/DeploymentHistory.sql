@@ -27,13 +27,19 @@ CREATE TABLE [deploy].[DeploymentHistory]
     [CompletedAtUtc]       DATETIME2 (3)   NOT NULL CONSTRAINT [DF_DeploymentHistory_CompletedAtUtc] DEFAULT (SYSUTCDATETIME()),
     [DeployedBy]           NVARCHAR (128)  NOT NULL CONSTRAINT [DF_DeploymentHistory_DeployedBy] DEFAULT (ORIGINAL_LOGIN()),
     [Notes]                NVARCHAR (4000) NULL,
+    -- Shared UAT databases (brief §9.3): the composition deployed, as JSON: the develop commit
+    -- and each feature branch at its commit (scripts/compose.py). NULL for other deployments.
+    [Composition]          NVARCHAR (MAX)  NULL,
     CONSTRAINT [PK_DeploymentHistory] PRIMARY KEY CLUSTERED ([DeploymentId] ASC),
     -- CHECK constraints are written as OR terms in the order SQL Server stores them: an IN (...)
     -- list is normalised by the engine and would make every publish drop and re-create them.
     CONSTRAINT [CK_DeploymentHistory_Action] CHECK ([Action] = 'adopt' OR [Action] = 'rollback' OR [Action] = 'deploy'),
     CONSTRAINT [CK_DeploymentHistory_Status] CHECK ([Status] = 'Failed' OR [Status] = 'Succeeded'),
+    -- uat = UAT 1 (its original name, kept so its history stays one chain), uat2 = UAT 2,
+    -- rc = release-candidate database (brief §9.3, §9.6; scripts/lib.sh env_history_name).
     CONSTRAINT [CK_DeploymentHistory_Environment]
-        CHECK ([Environment] = 'test' OR [Environment] = 'uat' OR [Environment] = 'ci' OR [Environment] = 'dev'),
+        CHECK ([Environment] = 'rc' OR [Environment] = 'uat2' OR [Environment] = 'test' OR [Environment] = 'uat'
+               OR [Environment] = 'ci' OR [Environment] = 'dev'),
     CONSTRAINT [CK_DeploymentHistory_Completed] CHECK ([CompletedAtUtc] >= [StartedAtUtc])
 );
 GO

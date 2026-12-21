@@ -1,0 +1,4 @@
+feature = "feature/m14-ci-uat"
+title = "Feature and develop pipelines for shared UAT, with the UAT sign-off gate"
+target_release = "0.4"
+notes = "Feature pipelines deploy to UAT 1 or 2 as compositions; uat-signoff blocks the merge until the commit is accepted."

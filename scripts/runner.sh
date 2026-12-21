@@ -5,13 +5,19 @@
 #   scripts/runner.sh register           create a project runner on GitLab (locked, protected refs
 #                                        only, tag uat-local) and register this container with it
 #   scripts/runner.sh status             container, local registration and GitLab-side status
-#   scripts/runner.sh ci-variables       copy the UAT login passwords from docker/.env into
+#   scripts/runner.sh ci-variables       copy the UAT and RC login passwords from docker/.env into
 #                                        protected, masked, hidden CI/CD variables
 #   scripts/runner.sh protect-develop    protect the develop branch (Maintainers push/merge)
+#   scripts/runner.sh gitlab-settings    the project settings of the release process (ADR 0007),
+#                                        idempotent: default branch develop, semi-linear merges,
+#                                        pipelines must succeed, protected feature/* hotfix/*
+#                                        (Developers, force push) release/* and tags v*
+#                                        (Maintainers), main frozen
 #   scripts/runner.sh migrate-archive    copy a local UAT archive (.data/deployments/uat) into the
 #                                        runner's archive volume (existing entries are kept)
-#   scripts/runner.sh archive [REF]      list the archive volume, or export one deployment to
-#                                        .data/uat-archive-export/<REF> for reading
+#   scripts/runner.sh archive [ENV [REF]]  list the archive volume (all environments, or one:
+#                                        uat1|uat2|rc), or export one deployment to
+#                                        .data/uat-archive-export/<dir>/<REF> for reading
 #   scripts/runner.sh down               stop the runner (registration is kept)
 #   scripts/runner.sh unregister --confirm   remove the runner from GitLab and from this container
 #
@@ -102,7 +108,8 @@ print("  gitlab:", " ".join(f"{k}={r.get(k)}" for k in keys))'
     ;;
 
 ci-variables)
-    for pair in UAT_DEPLOYER_PASSWORD:MSSQL_UAT_DEPLOYER_PASSWORD UAT_ETL_PASSWORD:MSSQL_UAT_ETL_PASSWORD; do
+    for pair in UAT_DEPLOYER_PASSWORD:MSSQL_UAT_DEPLOYER_PASSWORD UAT_ETL_PASSWORD:MSSQL_UAT_ETL_PASSWORD \
+                RC_DEPLOYER_PASSWORD:MSSQL_RC_DEPLOYER_PASSWORD RC_ETL_PASSWORD:MSSQL_RC_ETL_PASSWORD; do
         var="${pair%%:*}"; key="${pair#*:}"
         value="$(env_value "$key")"
         [[ -n "$value" ]] || die "$key missing in docker/.env (run scripts/init-env.sh)"
@@ -112,7 +119,7 @@ ci-variables)
             log "updated CI/CD variable $var (protected, masked)"
         else
             printf %s "$value" | glab variable set "$var" --masked --hidden --protected \
-                --description "Password of the UAT SQL login for $var (scripts/sql-logins.sh); develop only" >/dev/null
+                --description "Password of the SQL login for $var (scripts/sql-logins.sh); protected refs only" >/dev/null
             log "created CI/CD variable $var (protected, masked, hidden)"
         fi
     done
@@ -128,6 +135,39 @@ protect-develop)
     fi
     ;;
 
+gitlab-settings)
+    glab api --method PUT projects/:id -f default_branch=develop -f merge_method=rebase_merge \
+        -f only_allow_merge_if_pipeline_succeeds=true -f allow_merge_on_skipped_pipeline=false >/dev/null
+    log "default branch develop; semi-linear merges; pipelines must succeed"
+    protect() {  # name push merge force
+        if glab api "projects/:id/protected_branches/${1//\//%2F}" >/dev/null 2>&1; then
+            log "$1 already protected"
+        else
+            glab api --method POST projects/:id/protected_branches -f "name=$1" -f "push_access_level=$2" \
+                -f "merge_access_level=$3" -f "allow_force_push=$4" >/dev/null
+            log "$1 protected (push $2, merge $3, force push $4)"
+        fi
+    }
+    protect develop 40 40 false
+    protect 'feature/*' 30 30 true      # rebased before merge: force push allowed
+    protect 'hotfix/*' 30 30 true
+    protect 'release/*' 40 40 false
+    if glab api "projects/:id/protected_tags/v%2A" >/dev/null 2>&1; then
+        log "tags v* already protected"
+    else
+        glab api --method POST projects/:id/protected_tags -f 'name=v*' -f create_access_level=40 >/dev/null
+        log "tags v* protected (Maintainers)"
+    fi
+    # Freeze main in place (never unprotected on the way): push and merge by no one.
+    glab api projects/:id/protected_branches/main | python3 -c '
+import json, sys
+b = json.load(sys.stdin)
+print(json.dumps({k: [{"id": a["id"], "_destroy": True} for a in b[src]] + [{"access_level": 0}]
+                  for k, src in (("allowed_to_push", "push_access_levels"), ("allowed_to_merge", "merge_access_levels"))}))' \
+        | glab api --method PATCH projects/:id/protected_branches/main -H "Content-Type: application/json" --input - >/dev/null
+    log "main frozen (push and merge: no one)"
+    ;;
+
 migrate-archive)
     src="$REPO_ROOT/.data/deployments/uat"
     [[ -d "$src" ]] || die "no local UAT archive in ${src#"$REPO_ROOT"/}"
@@ -141,15 +181,18 @@ migrate-archive)
     ;;
 
 archive)
-    ref="${1:-}"
+    # One directory per environment, named as in deploy.DeploymentHistory (uat1 -> uat).
+    envdir=""; [[ -z "${1:-}" ]] || envdir="$(env_history_name "$1")"
+    ref="${2:-}"
     if [[ -z "$ref" ]]; then
         docker run --rm --entrypoint sh -v "$ARCHIVE_VOLUME:/deployments:ro" "$(runner_image)" \
-            -c 'ls -1 /deployments/uat 2>/dev/null || echo "(empty)"'
+            -c 'for d in /deployments/${1:-*}/; do [ -d "$d" ] || continue; echo "$(basename "$d"):"; ls -1 "$d" | sed "s/^/  /"; done' \
+            sh "$envdir"
     else
         [[ "$ref" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid ref: $ref"
-        out="$REPO_ROOT/.data/uat-archive-export"; mkdir -p "$out"
+        out="$REPO_ROOT/.data/uat-archive-export/$envdir"; mkdir -p "$out"
         docker run --rm --entrypoint sh -v "$ARCHIVE_VOLUME:/deployments:ro" -v "$out:/out" "$(runner_image)" \
-            -c "test -d /deployments/uat/$ref && cp -a /deployments/uat/$ref /out/ && chown -R $(id -u):$(id -g) /out/$ref"
+            -c "test -d /deployments/$envdir/$ref && cp -a /deployments/$envdir/$ref /out/ && chown -R $(id -u):$(id -g) /out/$ref"
         log "exported to ${out#"$REPO_ROOT"/}/$ref"
     fi
     ;;

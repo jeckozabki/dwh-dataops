@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Restore the AdventureWorks sample databases into a project container and mark them READ_ONLY
 # (the project must never modify the Microsoft sample databases).
-#   dev: AdventureWorks2022 + AdventureWorksDW2022      uat: AdventureWorks2022
-# Usage: scripts/restore-samples.sh <dev|uat> [--force]
+#   dev: AdventureWorks2022 + AdventureWorksDW2022      uat, rc: AdventureWorks2022
+# Usage: scripts/restore-samples.sh <dev|uat|rc> [--force]
 #   --force  re-restore databases that already exist (asks for confirmation)
 source "$(dirname "$0")/lib.sh"
 
@@ -10,7 +10,8 @@ env="${1:-}"; force="${2:-}"
 container_for "$env" >/dev/null
 case "$env" in
     dev) DBS=(AdventureWorks2022 AdventureWorksDW2022) ;;
-    uat) DBS=(AdventureWorks2022) ;;
+    uat|rc) DBS=(AdventureWorks2022) ;;
+    *) die "samples are restored on the dev, uat and rc instances only" ;;
 esac
 
 "$REPO_ROOT/scripts/get-samples.sh"
