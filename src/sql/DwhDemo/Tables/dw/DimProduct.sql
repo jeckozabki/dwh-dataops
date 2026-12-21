@@ -3,6 +3,7 @@
 --   SCD Type 2: StandardCost, ListPrice, ProductSubcategoryBK, ProductCategoryKey
 --               (a change closes the current version and opens a new one).
 --   SCD Type 1: all other attributes (overwritten on every version of the product).
+--   ProductLineName: the label of ProductLine (Road, Mountain, Touring, Standard), SCD Type 1.
 --   ValidFrom/ValidTo are inclusive dates; the current version has ValidTo = 9999-12-31.
 --   Key -1 is the unknown member, created by the post-deployment script.
 CREATE TABLE [dw].[DimProduct]
@@ -15,6 +16,7 @@ CREATE TABLE [dw].[DimProduct]
     [StandardCost]           MONEY         NULL,
     [ListPrice]              MONEY         NULL,
     [ProductLine]            NCHAR (2)     NULL,
+    [ProductLineName]        NVARCHAR (10) NULL,
     [Class]                  NCHAR (2)     NULL,
     [Style]                  NCHAR (2)     NULL,
     [Size]                   NVARCHAR (5)  NULL,
