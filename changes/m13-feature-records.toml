@@ -1,4 +1,0 @@
-feature = "feature/m13-feature-records"
-title = "Feature records, change sets, overlap report, release cut check"
-target_release = "0.4"
-notes = "Feature records with target releases; change set and overlap report per branch; release cut check."
