@@ -18,6 +18,8 @@ Commands (exit 0 unless stated; --repo defaults to the current directory):
         release/*): objects both change ("direct"), and objects one changes that the other's
         changes read or are read by ("indirect"). Informational: never fails. JSON, and
         Markdown to FILE.
+  notes X.Y --out FILE [--base REV]
+        Release notes (Markdown) from the same data as cut-check; refuses if the check fails.
   cut-check X.Y [--base REV]
         Release cut check for release X.Y: features targeted at X.Y that are not merged, merged
         features targeted elsewhere (an error), and held features. Exit 1 on errors.
@@ -448,6 +450,43 @@ def print_cut_check(result: dict[str, Any]) -> None:
     print("  result: " + ("OK" if result["ok"] else "FAILED"))
 
 
+def _md(text: str) -> str:
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def release_notes(result: dict[str, Any], sha: str) -> str:
+    """Markdown release notes from a cut check result (brief §9.6 step 2)."""
+    rel = result["release"]
+    lines = [
+        f"# DwhDemo {rel}.0 release notes",
+        "",
+        f"Generated at the release cut from the feature records (`changes/*.toml`) of "
+        f"`{result['base']}` @ `{sha[:8]}`.",
+        "",
+        f"## Features in this release ({len(result['merged'])})",
+        "",
+    ]
+    if result["merged"]:
+        lines += ["| Feature | Change | Dependencies |", "|---|---|---|"]
+        for r in sorted(result["merged"], key=lambda r: r["feature"]):
+            change = f"**{_md(r['title'])}**. {_md(r['notes'])}"
+            lines.append(f"| `{r['feature']}` | {change} | {_md(_deps(r)) or '-'} |")
+    else:
+        lines.append("None.")
+    for title, key in (
+        ("Held for a later release", "held"),
+        (f"Targeted at {rel} but not merged (not in this release)", "targeted_not_merged"),
+    ):
+        if result[key]:
+            lines += ["", f"## {title}", "", "| Feature | Target | Why | Dependencies |"]
+            lines.append("|---|---|---|---|")
+            for r in sorted(result[key], key=lambda r: r["feature"]):
+                why = _md(r.get("held_reason", "")) or "-"
+                deps = _md(_deps(r)) or "-"
+                lines.append(f"| `{r['feature']}` | {r['target_release']} | {why} | {deps} |")
+    return "\n".join(lines) + "\n"
+
+
 # ------------------------------------------------------------------------------ CLI
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="features.py", description=__doc__.splitlines()[0])
@@ -466,6 +505,10 @@ def main(argv: list[str]) -> int:
     k = sub.add_parser("cut-check")
     k.add_argument("release")
     k.add_argument("--base")
+    n = sub.add_parser("notes")
+    n.add_argument("release")
+    n.add_argument("--base")
+    n.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     repo: Path = args.repo
     base = getattr(args, "base", None) or default_base(repo)
@@ -485,6 +528,14 @@ def main(argv: list[str]) -> int:
             print(json.dumps(report, indent=2))
             if args.markdown:
                 args.markdown.write_text(overlap_markdown(report), encoding="utf-8")
+        elif args.command == "notes":
+            result = cut_check(repo, args.release, base)
+            if not result["ok"]:
+                print_cut_check(result)
+                return 1
+            sha = git(repo, "rev-parse", base).strip()
+            args.out.write_text(release_notes(result, sha), encoding="utf-8")
+            print(f"release notes: {args.out} ({len(result['merged'])} features)")
         else:
             result = cut_check(repo, args.release, base)
             print_cut_check(result)

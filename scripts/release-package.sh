@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Build a release package for production hand-over (brief §9/§10): no deployment happens here.
+# Build a release package for production hand-over (brief §9.6, §10): no deployment happens here.
 #   scripts/release-package.sh <out dir> [--previous <git ref>]
+#   scripts/release-package.sh <out dir> --promote <rc package dir>
+# Built once, on a release candidate tag vX.Y.Z-rc.N (whose version must equal DacVersion). The
+# final tag vX.Y.Z promotes the accepted candidate's package instead (--promote): its checksums
+# are verified, it must have been built from this commit, and it is copied unchanged, with a
+# promotion.json beside it. Nothing is rebuilt.
 # The package holds this version's dacpacs plus, generated offline against the previous release
-# (default: the latest v* tag before HEAD):
+# (default: the highest final tag vA.B.C below this version, by semver, on any branch):
 #   forward.sql / deploy-report.xml   previous release -> this release
 #   classification.json               reversible or irreversible (data loss)
 #   rollback.sql / rollback-report.xml / rollback-discards.json   this release -> previous release
@@ -12,23 +17,50 @@
 source "$(dirname "$0")/lib.sh"
 
 out="${1:?output dir}"; shift || true
-previous=""
+previous=""; promote=""
 while (( $# )); do
     case "$1" in
         --previous) previous="$2"; shift 2 ;;
+        --promote) promote="$(realpath "$2")"; shift 2 ;;
         *) die "unknown option: $1" ;;
     esac
 done
 mkdir -p "$out"; out="$(realpath "$out")"
-profile="$REPO_ROOT/deploy/profiles/uat.publish.xml"   # SQLCMD values of a real environment
-if [[ -z "$previous" ]]; then
-    previous="$(git -C "$REPO_ROOT" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)"
-fi
+rtool() { uv run --project "$REPO_ROOT" python "$REPO_ROOT/scripts/release.py" --repo "$REPO_ROOT" "$@"; }
+commit_sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
+if [[ -n "$promote" ]]; then
+    tag="${CI_COMMIT_TAG:?--promote runs on a final release tag (CI_COMMIT_TAG)}"
+    [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || die "--promote needs a final tag vX.Y.Z, not $tag"
+    version="${BASH_REMATCH[1]}"
+    rc_tag="$(rtool rc-for-final "$tag")" || die "no accepted candidate to promote"
+    rtool verify-package "$promote" --commit "$commit_sha" --version "$version" \
+        || die "the candidate package of $rc_tag cannot be promoted"
+    rm -rf -- "$out"; cp -a "$promote" "$out"
+    python3 - "$out/promotion.json" "$tag" "$rc_tag" "$out/SHA256SUMS" <<'PY'
+import datetime as dt, hashlib, json, os, sys
+target, tag, rc, sums = sys.argv[1:]
+json.dump({
+    "release_tag": tag, "promoted_from": rc, "rebuilt": False,
+    "sha256sums_sha256": hashlib.sha256(open(sums, "rb").read()).hexdigest(),
+    "promoted_at_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "pipeline_id": os.environ.get("CI_PIPELINE_ID") or None,
+}, open(target, "w"), indent=2)
+PY
+    log "release $tag: promoted the package of $rc_tag unchanged (checksums verified) in ${out#"$REPO_ROOT"/}"
+    exit 0
+fi
+profile="$REPO_ROOT/deploy/profiles/uat.publish.xml"   # SQLCMD values of a real environment
 log "building this release"
 "$REPO_ROOT/scripts/build.sh" >/dev/null
 cp "$REPO_ROOT/artifacts/dacpac/DwhDemo.dacpac" "$REPO_ROOT/artifacts/dacpac/AdventureWorksSource.dacpac" "$out/"
 new_version="$(dtool dacinfo "$out/DwhDemo.dacpac" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+if [[ -n "${CI_COMMIT_TAG:-}" ]]; then
+    rtool check-tag "$CI_COMMIT_TAG" "$new_version" || die "tag and DacVersion disagree"
+fi
+if [[ -z "$previous" ]]; then
+    previous="$(rtool previous-release "$new_version")"
+fi
 
 prev_version=""; classification="baseline"
 if [[ -n "$previous" ]]; then
@@ -64,7 +96,7 @@ python3 - "$out/release.json" <<PY
 import json, sys
 json.dump({
     "version": "$new_version", "tag": "${CI_COMMIT_TAG:-}" or None,
-    "commit_sha": "$(git -C "$REPO_ROOT" rev-parse HEAD)",
+    "commit_sha": "$commit_sha",
     "previous_release": "$previous" or None, "previous_version": "$prev_version" or None,
     "classification": "$classification", "pipeline_id": "${CI_PIPELINE_ID:-}" or None,
 }, open(sys.argv[1], "w"), indent=2)

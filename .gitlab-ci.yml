@@ -4,8 +4,12 @@
 #   build    : SQL projects -> dacpacs (warnings are errors)
 #   test     : fixture databases on a throwaway SQL Server service; integration, DQ, smoke and
 #              deploy/rollback suites (scripts/run-db-suites.sh, the same script `make test` runs)
-#   package  : on release tags vX.Y.Z only: dacpac + offline forward/rollback scripts vs the
-#              previous release. Nothing is ever deployed from shared runners.
+#   package  : release candidate tags vX.Y.Z-rc.N build the release package once (dacpac +
+#              offline forward/rollback scripts vs the previous release) and store it in the
+#              package registry; the final tag vX.Y.Z promotes the accepted candidate's package
+#              (checksums verified, never rebuilt). develop: release readiness (cut check of the
+#              next release); develop and release/*: merge-back check. Nothing is deployed from
+#              shared runners.
 #   uat      : manual, on the local runner (tag uat-local, protected refs only). The shared UAT
 #              databases (UAT 1 = sqlserver-uat/DwhDemo, UAT 2 = sqlserver-uat/DwhDemo_UAT2) are
 #              always deployed as a composition: develop + each feature under test at a recorded
@@ -17,10 +21,14 @@
 #   signoff  : feature/* only, manual and blocking: uat-signoff records the acceptance of this
 #              commit, deployed in UAT 1 or 2 with a successful ETL batch after it. With
 #              "pipelines must succeed", a feature cannot be merged without it.
+#   rc       : release candidate tags only, manual, on the local runner: rc-deploy (RC must be at
+#              the production version), rc-verify (ETL, DQ, rerun, reconciliation), rc-rehearse
+#              (rollback rehearsal), rc-signoff (blocking), rollback-rc (a rejected candidate).
 # Production is never deployed by CI.
 # CI/CD variables: MSSQL_CI_SA_PASSWORD (masked, hidden; SA of the throwaway service container),
 # UAT_DEPLOYER_PASSWORD / UAT_ETL_PASSWORD (protected, masked, hidden; dedicated UAT logins,
-# available to protected refs: develop, feature/*).
+# available to protected refs: develop, feature/*), RC_DEPLOYER_PASSWORD / RC_ETL_PASSWORD
+# (protected, masked, hidden; dedicated RC logins; release tags v* are protected refs).
 
 workflow:
   rules:
@@ -34,10 +42,10 @@ workflow:
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never                       # the MR pipeline covers it; no duplicate branch pipeline
     - if: $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "main"
-    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+(-rc\.\d+)?$/
     - if: $CI_PIPELINE_SOURCE == "web"
 
-stages: [validate, build, test, package, uat, signoff]
+stages: [validate, build, test, package, uat, signoff, rc]
 
 include:
   - template: Jobs/Secret-Detection.gitlab-ci.yml
@@ -82,7 +90,7 @@ lint:
     - uv run ruff format --check .
     - uv run mypy
     - MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
-    - MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py scripts/features.py
+    - MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py scripts/features.py scripts/release.py
     # Every feature/* branch carries its own record (changes/README.md).
     - uv run python scripts/features.py validate --require "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-$CI_COMMIT_REF_NAME}"
     - uv run sqlfluff lint
@@ -186,22 +194,72 @@ integration:
       junit: reports/junit-*.xml
 
 # ---------------------------------------------------------------- package
+.history:
+  variables:
+    GIT_DEPTH: "0"                      # tags, merge bases and the previous release's source
+  before_script:
+    - !reference [.toolchain, before_script]
+    - git fetch --quiet --tags --force origin '+refs/heads/develop:refs/remotes/origin/develop' '+refs/heads/release/*:refs/remotes/origin/release/*'
+
 release-package:
+  extends: .history
   stage: package
   needs: [build, integration]
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
-  variables:
-    GIT_DEPTH: "0"                      # the previous release tag is built from history
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+-rc\.\d+$/
   script:
-    - git fetch --tags --force
     - dotnet tool restore
     - ./scripts/release-package.sh "release/DwhDemo-${CI_COMMIT_TAG}"
+    - ./scripts/package-registry.sh upload "release/DwhDemo-${CI_COMMIT_TAG}" "$CI_COMMIT_TAG"
+  artifacts:
+    name: DwhDemo-$CI_COMMIT_TAG
+    expire_in: 1 year
+    paths:
+      - release/
+
+release-promote:
+  extends: .history
+  stage: package
+  needs: []
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  script:
+    - rc_tag="$(uv run python scripts/release.py rc-for-final "$CI_COMMIT_TAG")"
+    - ./scripts/package-registry.sh download "$rc_tag" "candidate/DwhDemo-$rc_tag"
+    - ./scripts/release-package.sh "release/DwhDemo-${CI_COMMIT_TAG}" --promote "candidate/DwhDemo-$rc_tag"
   artifacts:
     name: DwhDemo-$CI_COMMIT_TAG
     expire_in: never
     paths:
       - release/
+
+# Informational: what the next release (develop's DacVersion X.Y.0) would contain at a cut now.
+release-readiness:
+  extends: .history
+  stage: package
+  needs: []
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+  allow_failure: true
+  script:
+    - next="$(grep -oP '(?<=<DacVersion>)[0-9]+\.[0-9]+' src/sql/DwhDemo/DwhDemo.sqlproj)"
+    - uv run python scripts/features.py cut-check "$next" --base HEAD
+
+# Release fixes must reach develop; feature drops (reverts) must not stay there.
+merge-back-check:
+  extends: .history
+  stage: package
+  needs: []
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH =~ /^release\//
+  allow_failure: true
+  script:
+    - |
+      status=0
+      for rel in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/release); do
+        uv run python scripts/release.py merge-back "$rel" --develop origin/develop || status=1
+      done
+      exit $status
 
 # ---------------------------------------------------------------- uat (local runner, manual)
 .uat:
@@ -239,7 +297,7 @@ release-package:
       artifacts: false
   after_script:
     # Publish this run's archive entry (reports, forward + rollback scripts, manifest, composition).
-    - mkdir -p uat-deployment && latest="$(ls -td /deployments/$UAT_HISTORY/*/ 2>/dev/null | head -1)" && cp -r "$latest" uat-deployment/ || true
+    - mkdir -p uat-deployment && latest="$(ls -td /deployments/$UAT_HISTORY/2*/ 2>/dev/null | head -1)" && cp -r "$latest" uat-deployment/ || true
   artifacts:
     when: always
     expire_in: 1 year
@@ -370,3 +428,80 @@ uat-signoff:
   artifacts:
     expire_in: never
     paths: [artifacts/signoff/]
+
+# ---------------------------------------------------------------- rc (release candidate tags, local runner, manual)
+.rc:
+  extends: .uat
+  stage: rc
+  resource_group: rc
+  needs: [release-package]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+-rc\.\d+$/
+      when: manual
+      allow_failure: true
+  environment: {name: rc, deployment_tier: staging}
+  variables:
+    DWH_SQL_HOST: sqlserver-rc          # on the dwh-uat network, like the UAT instance
+    DWH_DATABASE: DwhDemo
+    DWH_SQL_USER: dwh_deployer
+    DWH_SQL_PASSWORD: $RC_DEPLOYER_PASSWORD
+    ETL_SQL_USER: dwh_etl               # the ETL batches run as the ETL login
+    ETL_SQL_PASSWORD: $RC_ETL_PASSWORD
+    PACKAGE: release/DwhDemo-$CI_COMMIT_TAG
+  script:
+    - test -n "$RC_DEPLOYER_PASSWORD" && test -n "$RC_ETL_PASSWORD" || { echo "RC_DEPLOYER_PASSWORD / RC_ETL_PASSWORD not available (protected variables; release tags only)"; exit 3; }
+    - dotnet tool restore
+    - ./scripts/rc.sh "$RC_STEP" "$PACKAGE"
+  after_script:
+    - mkdir -p rc-deployment && latest="$(ls -td /deployments/rc/2*/ 2>/dev/null | head -1)" && cp -r "$latest" rc-deployment/ || true
+  artifacts:
+    when: always
+    expire_in: 1 year
+    paths: [artifacts/rc/, rc-deployment/]
+
+rc-deploy:
+  extends: .rc
+  environment: {action: start}
+  variables:
+    RC_STEP: deploy
+    RC_ALLOW_BASELINE: ""               # "true" only for the first release on an empty RC
+    RC_ALLOW_IRREVERSIBLE: ""           # "true" after approval, if the package is irreversible
+
+rc-verify:
+  extends: .rc
+  environment: {action: access}
+  variables:
+    RC_STEP: verify
+    RC_RECONCILIATION_NOTE: ""          # explain an intended difference from the previous release
+
+rc-rehearse:
+  extends: .rc
+  environment: {action: start}
+  variables:
+    RC_STEP: rehearse
+    CONFIRM_DATABASE: ""                # type the database name (DwhDemo) to confirm the rollback
+
+rc-signoff:
+  extends: .rc
+  environment: {action: access}
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+-rc\.\d+$/
+      when: manual
+      allow_failure: false              # the candidate's pipeline stays blocked until signed off
+  variables:
+    RC_STEP: signoff
+    SIGNOFF_NOTE: ""
+
+# A rejected candidate: return RC to the production version with the candidate's rollback script.
+rollback-rc:
+  extends: .rc
+  environment: {action: start}
+  needs: []
+  variables:
+    ROLLBACK_REF: ""                    # the deployment ref (rc-deploy log or archive)
+    CONFIRM_DATABASE: ""                # type the database name (DwhDemo) to confirm
+  script:
+    - test -n "$RC_DEPLOYER_PASSWORD" || { echo "RC_DEPLOYER_PASSWORD not available (protected variable; release tags only)"; exit 3; }
+    - test -n "$ROLLBACK_REF" || { echo "set ROLLBACK_REF (the deployment ref) when running this job"; exit 3; }
+    - dotnet tool restore
+    - ./scripts/rollback.sh rc "$ROLLBACK_REF" --confirm

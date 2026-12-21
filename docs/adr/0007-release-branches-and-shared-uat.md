@@ -98,6 +98,8 @@
 - Branch protection must cover `feature/*` so that feature jobs can use the local runner and the UAT login. Any developer who can push a feature branch can deploy to UAT, but not to RC.
 - Gitflow merge-back and revert handling must be documented and tested in the demo.
 - Held branches can live for a long time. They must be rebased regularly and accepted again when they overlap, which costs effort at the cut.
+- The release package's forward script is generated offline (dacpac against dacpac). It re-defines, unchanged, the objects that read the source through `$(SourceDatabase)`, and refreshes what depends on them. Before the RC deployment, `deploy.sh --expect-report` checks that RC gets the package's operations. It refuses anything RC would get that the package does not list, and any package-only `Create` or `Drop`. It accepts, and lists, package-only `Alter` and `Refresh`, because the drift check has just shown that RC equals the previous release.
+- Reconciliation compares each candidate's totals with the RC report of the previous accepted release (the report its RC sign-off kept). The first release verified on RC has nothing to compare with: its totals become the baseline.
 - Release content becomes explicit: merged, or held for a later release. That is the information the coordinating teams need.
 
 ## Implementation impact (after approval)

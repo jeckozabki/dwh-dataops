@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat feature-records change-set overlap release-cut-check deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat feature-records change-set overlap release-cut-check release-cut merge-back-check deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -25,7 +25,7 @@ lint-py: ## Run ruff and mypy
 	uv run ruff format --check .
 	uv run mypy
 	MYPYPATH=src/python:tests:tests/unit uv run mypy --strict tests/support tests/*/test_*.py
-	MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py scripts/features.py
+	MYPYPATH=src/python uv run mypy --strict scripts/deploytool.py scripts/compose.py scripts/features.py scripts/release.py
 	uv run python scripts/features.py validate
 
 lint-sql: ## Lint SQL with sqlfluff (T-SQL; rules and documented exclusions in .sqlfluff)
@@ -123,6 +123,13 @@ overlap: ## Overlap of a branch with every other open branch (writes artifacts/o
 
 release-cut-check: ## Release cut check: RELEASE=X.Y
 	@uv run python scripts/features.py cut-check $(RELEASE)
+
+release-cut: ## Cut release/X.Y + chore/start-X.(Y+1) locally (no push): RELEASE=X.Y
+	@./scripts/release-cut.sh $(RELEASE)
+
+merge-back-check: ## Release fixes missing from develop: RELEASE_BRANCH=release/X.Y (default: all on origin)
+	@for rel in $(or $(RELEASE_BRANCH),$$(git for-each-ref --format='%(refname:short)' refs/remotes/origin/release)); do \
+		uv run python scripts/release.py merge-back $$rel --develop origin/develop; done
 
 # --- Deployment with rollback scripts (M7); environments uat1 (alias uat), uat2, rc (M11) ---
 ENV ?= uat1

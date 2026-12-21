@@ -17,6 +17,13 @@ Commands:
   same-composition <state.json> <composition.json>
                                       exit 0 if the composition equals the one deployed (same
                                       base commit and the same features at the same commits)
+  fingerprint                         row count + content checksum of each warehouse table
+                                      (batch and load-time columns left out); JSON
+  totals                              reconciliation totals of the warehouse; JSON
+  compare-totals <a.json> <b.json>    print the differences; exit 1 if any
+  same-operations <expected.xml> <actual.xml>
+                                      exit 0 if the target gets the package's operations
+                                      (package-only Alter/Refresh tolerated, listed)
   signoff-evidence <env> <feature/BRANCH> <sha>
                                       is BRANCH@SHA in the latest applied (succeeded)
                                       deployment, with a successful ETL batch since? JSON;
@@ -334,6 +341,116 @@ def signoff_evidence(env: str, branch: str, sha: str) -> dict[str, Any]:
     return out
 
 
+# RC verification (brief §9.6 step 6) --------------------------------------------------------
+# Warehouse tables whose content a rerun of the same batch must leave unchanged. Columns that
+# record when or by which batch a row was written are left out of the fingerprint.
+FINGERPRINT_TABLES = (
+    "dw.DimDate",
+    "dw.DimProductCategory",
+    "dw.DimProduct",
+    "dw.FactInternetSales",
+)
+_AUDIT_COLUMN = re.compile(r"(BatchId|AtUtc)$")
+
+
+def fingerprint() -> dict[str, dict[str, int]]:
+    """Row count and an order-independent checksum of each warehouse table's content."""
+    out: dict[str, dict[str, int]] = {}
+    for table in FINGERPRINT_TABLES:
+        schema, name = table.split(".")
+        cols = [
+            r[0]
+            for r in _rows(
+                "SELECT c.name FROM sys.columns AS c "
+                "WHERE c.object_id = OBJECT_ID(?) ORDER BY c.column_id",
+                (table,),
+                database=_warehouse(),
+            )
+            if not _AUDIT_COLUMN.search(r[0])
+        ]
+        listed = ", ".join(f"[{c}]" for c in cols)
+        row = _rows(
+            # Names come from sys.columns of a fixed table list, never from input.
+            f"SELECT COUNT_BIG(*), ISNULL(CHECKSUM_AGG(BINARY_CHECKSUM({listed})), 0) "  # noqa: S608
+            f"FROM [{schema}].[{name}]",
+            database=_warehouse(),
+        )[0]
+        out[table] = {"rows": int(row[0]), "checksum": int(row[1])}
+    return out
+
+
+def totals() -> dict[str, Any]:
+    """Business totals to reconcile with the previous release (same source, same windows)."""
+    row = _rows(
+        "SELECT COUNT_BIG(*), COUNT(DISTINCT SalesOrderID), "
+        "CAST(ISNULL(SUM(SalesAmount), 0) AS DECIMAL(19, 6)), "
+        "MIN(OrderDateKey), MAX(OrderDateKey) FROM dw.FactInternetSales",
+        database=_warehouse(),
+    )[0]
+    by_category = _rows(
+        "SELECT c.ProductCategoryName, COUNT_BIG(*), CAST(SUM(f.SalesAmount) AS DECIMAL(19, 6)) "
+        "FROM dw.FactInternetSales AS f "
+        "JOIN dw.DimProduct AS p ON p.ProductKey = f.ProductKey "
+        "JOIN dw.DimProductCategory AS c ON c.ProductCategoryKey = p.ProductCategoryKey "
+        "GROUP BY c.ProductCategoryName ORDER BY c.ProductCategoryName",
+        database=_warehouse(),
+    )
+    current_products = _rows(
+        "SELECT COUNT_BIG(*) FROM dw.DimProduct WHERE IsCurrent = 1", database=_warehouse()
+    )[0][0]
+    return {
+        "order_lines": int(row[0]),
+        "orders": int(row[1]),
+        "sales_amount": str(row[2]),
+        "first_order_date_key": row[3],
+        "last_order_date_key": row[4],
+        "current_products": int(current_products),
+        "by_category": {r[0]: {"lines": int(r[1]), "sales_amount": str(r[2])} for r in by_category},
+    }
+
+
+def compare_totals(previous: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    """Differences between two totals, one line each; empty when they reconcile."""
+    diffs = []
+    for key in sorted(set(previous) | set(current)):
+        if key == "by_category":
+            continue
+        if previous.get(key) != current.get(key):
+            diffs.append(f"{key}: {previous.get(key)} -> {current.get(key)}")
+    prev_cat, cur_cat = previous.get("by_category", {}), current.get("by_category", {})
+    for cat in sorted(set(prev_cat) | set(cur_cat)):
+        if prev_cat.get(cat) != cur_cat.get(cat):
+            diffs.append(f"by_category[{cat}]: {prev_cat.get(cat)} -> {cur_cat.get(cat)}")
+    return diffs
+
+
+def operations(report: Path) -> list[tuple[str, str, str]]:
+    """The operations of a deploy report, sorted: (operation, object, type)."""
+    _, ops = _report(report)
+    return sorted((op, value, kind) for op, items in ops.items() for value, kind in items)
+
+
+# An offline comparison (package: dacpac vs dacpac) re-alters objects that use a SQLCMD variable
+# such as $(SourceDatabase), and refreshes what depends on them, although nothing changed; against
+# a live database the variable is resolved and those operations do not appear. They are harmless
+# (the same definition again). The drift check has just shown the target equals the previous
+# release, so a package-only Alter or Refresh cannot mean the target already has a change.
+_OFFLINE_ONLY = {"Alter", "Refresh"}
+
+
+def same_operations(expected: Path, actual: Path) -> tuple[list[str], list[str]]:
+    """Compare a package's deploy report with the target's: (blocking differences, tolerated).
+    Blocking: operations the target would get that the package does not list, and package-only
+    operations other than Alter/Refresh."""
+    exp, act = set(operations(expected)), set(operations(actual))
+    blocking = [f"only against the target: {o[0]} {o[1]}" for o in sorted(act - exp)]
+    tolerated: list[str] = []
+    for o in sorted(exp - act):
+        line = f"only in the package: {o[0]} {o[1]}"
+        (tolerated if o[0] in _OFFLINE_ONLY else blocking).append(line)
+    return blocking, tolerated
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__, file=sys.stderr)
@@ -360,6 +477,25 @@ def main(argv: list[str]) -> int:
         evidence = signoff_evidence(args[0], args[1], args[2])
         print(json.dumps(evidence, default=str, indent=2))
         return 1 if evidence["reasons"] else 0
+    elif cmd == "fingerprint":
+        print(json.dumps(fingerprint(), indent=2))
+    elif cmd == "totals":
+        print(json.dumps(totals(), indent=2, default=str))
+    elif cmd == "compare-totals":
+        diffs = compare_totals(
+            json.loads(Path(args[0]).read_text(encoding="utf-8")),
+            json.loads(Path(args[1]).read_text(encoding="utf-8")),
+        )
+        for d in diffs:
+            print(d)
+        return 1 if diffs else 0
+    elif cmd == "same-operations":
+        blocking, tolerated = same_operations(Path(args[0]), Path(args[1]))
+        for d in blocking:
+            print(d)
+        for d in tolerated:
+            print(f"{d} (offline re-definition, same object; tolerated)")
+        return 1 if blocking else 0
     elif cmd == "same-composition":
         return 0 if same_composition(Path(args[0]), Path(args[1])) else 1
     elif cmd == "apply":

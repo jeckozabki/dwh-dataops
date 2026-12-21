@@ -2,10 +2,13 @@
 # Controlled deployment of DwhDemo.dacpac with a generated rollback script (brief §10).
 #
 #   scripts/deploy.sh <uat1|uat2|rc|test> [--dacpac FILE] [--composition FILE]
-#                     [--allow-irreversible] [--adopt]
+#                     [--allow-irreversible] [--adopt] [--expect-report FILE]
 #   (uat is an alias of uat1; environments are defined in scripts/lib.sh)
 #   --composition: the dacpac is a shared-UAT composition (scripts/compose-uat.sh); the JSON is
 #   archived and recorded in deploy.DeploymentHistory.Composition.
+#   --expect-report: a release package's offline deploy report (previous release -> this one).
+#   Before publishing, the target's own report must list the same operations, so RC runs the
+#   change production will run (brief §9.6 step 4); otherwise nothing is published (exit 1).
 #
 # Steps: verify target -> find the current version (archived dacpac of the last applied
 # deployment) and check for drift -> deploy report + forward script -> classify reversible /
@@ -21,12 +24,14 @@ source "$(dirname "$0")/lib.sh"
 
 env="${1:-}"; shift || true
 dacpac="$REPO_ROOT/artifacts/dacpac/DwhDemo.dacpac"; allow_irreversible=0; adopt=0; composition=""
+expect_report=""
 while (( $# )); do
     case "$1" in
         --dacpac) dacpac="$(realpath "$2")"; shift 2 ;;
         --composition) composition="$(realpath "$2")"; shift 2 ;;
         --allow-irreversible) allow_irreversible=1; shift ;;
         --adopt) adopt=1; shift ;;
+        --expect-report) expect_report="$(realpath "$2")"; shift 2 ;;
         *) die "unknown option: $1" ;;
     esac
 done
@@ -139,6 +144,15 @@ if [[ -s "$dir/role-revokes.txt" ]]; then
       cat "$dir/role-revokes.sql"; } >> "$dir/deploy.sql"
 fi
 report_sha="$(sha256sum "$dir/deploy-report.xml" | cut -d' ' -f1)"
+if [[ -n "$expect_report" ]]; then
+    if ! dtool same-operations "$expect_report" "$dir/deploy-report.xml" > "$dir/expected-report-diff.txt"; then
+        sed 's/^/    /' "$dir/expected-report-diff.txt"
+        touch "$dir/BLOCKED"
+        die "[$env] the target would not get the release package's changes (above): is it at the package's previous release, without drift? Nothing was published."
+    fi
+    sed 's/^/    /' "$dir/expected-report-diff.txt"
+    log "[$env] the target's changes equal the release package's forward script"
+fi
 report_operations "$dir/deploy-report.xml" | sed 's/^/    /' || true
 [[ -s "$dir/role-revokes.txt" ]] && sed 's/^/      Revoke (role permission): /' "$dir/role-revokes.txt"
 dtool classify "$dir/deploy-report.xml" > "$dir/classification.json"

@@ -1,0 +1,4 @@
+feature = "feature/m15-release-process"
+title = "Release branches, release candidates on RC, package promotion"
+target_release = "0.4"
+notes = "Release cut with generated notes; RC deploy, verification, rollback rehearsal and sign-off; the package is built once on the candidate and promoted to the release."
