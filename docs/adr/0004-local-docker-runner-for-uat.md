@@ -1,6 +1,6 @@
 # 0004: UAT is deployed by a local GitLab runner container
 
-**Status.** Accepted; amended by [ADR 0007](0007-release-branches-and-shared-uat.md). The runner now also serves RC and the protected `feature/*`, `hotfix/*` and `release/*` branches and release tags. The UAT jobs are per database (`deploy-uatN`, `remove-from-uatN`, `refresh-uatN`, `etl-uatN`, `rollback-uatN`, `uat-signoff`, `resource_group: uat1` / `uat2`), and the RC jobs run on release candidate tags (`resource_group: rc`). Protected feature branches mean anyone who can push one can reach the UAT variables (runbook §8).
+**Status.** Accepted; amended by [ADR 0007](0007-release-branches-and-shared-uat.md). The runner now also serves RC and the protected `feature/*`, `hotfix/*` and `release/*` branches and release tags. The UAT jobs are per database (`deploy-uatN`, `remove-from-uatN`, `refresh-uatN`, `etl-uatN`, `rollback-uatN`, `uat-signoff`, `resource_group: uat1` / `uat2`), and the RC jobs run on release candidate tags (`resource_group: rc`). Protected feature branches mean anyone who can push one can reach the UAT variables (runbook §8). Since M17 the same container also holds a second registration, the CI runner, for all other jobs (untagged, any ref, no UAT network, no archive, only the SQL Server service), and the gitlab.com instance runners are off: the free CI minutes ran out during the demo run.
 
 **Context.** UAT is a container on the developer machine, which shared runners cannot reach. The deployment must be a manual, approved pipeline job from `develop`.
 

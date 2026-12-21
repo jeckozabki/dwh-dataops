@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat feature-records change-set overlap release-cut-check release-cut merge-back-check site demo-preflight demo-status deploy-history uat-logins rc-logins runner-up runner-register runner-status runner-down uat-archive
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat feature-records change-set overlap release-cut-check release-cut merge-back-check site demo-preflight demo-status deploy-history uat-logins rc-logins runner-up runner-register runner-register-ci runner-status runner-down uat-archive
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -167,6 +167,9 @@ runner-up: ## Start the local GitLab runner container (UAT jobs)
 
 runner-register: ## Register the runner with GitLab (project-locked, protected refs, tag uat-local)
 	@./scripts/runner.sh register
+
+runner-register-ci: ## Register the CI runner (untagged jobs, any ref; no UAT network or archive)
+	@./scripts/runner.sh register-ci
 
 runner-status: ## Show the runner's container, configuration and GitLab status
 	@./scripts/runner.sh status
