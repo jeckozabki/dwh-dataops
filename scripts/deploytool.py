@@ -403,11 +403,17 @@ def fingerprint() -> dict[str, dict[str, int]]:
             )
             if not _AUDIT_COLUMN.search(r[0])
         ]
-        listed = ", ".join(f"[{c}]" for c in cols)
+        listed = ", ".join(f"t.[{c}]" for c in cols)
+        # Each row as JSON (every column, NULLs included), hashed with SHA-256; the sum of the
+        # first 64 bits of each hash is order-independent. Not CHECKSUM_AGG(BINARY_CHECKSUM()):
+        # both are XOR-based, so the same change in an even number of rows cancels out (found in
+        # M17: 52 product rows getting the same label left the checksum unchanged).
         row = _rows(
             # Names come from sys.columns of a fixed table list, never from input.
-            f"SELECT COUNT_BIG(*), ISNULL(CHECKSUM_AGG(BINARY_CHECKSUM({listed})), 0) "  # noqa: S608
-            f"FROM [{schema}].[{name}]",
+            "SELECT COUNT_BIG(*), ISNULL(SUM(CAST(CAST("  # noqa: S608
+            "SUBSTRING(HASHBYTES('SHA2_256', j.[doc]), 1, 8) AS BIGINT) AS DECIMAL(38, 0))), 0) "
+            f"FROM [{schema}].[{name}] AS t CROSS APPLY (SELECT (SELECT {listed} "
+            "FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES) AS [doc]) AS j",
             database=_warehouse(),
         )[0]
         out[table] = {"rows": int(row[0]), "checksum": int(row[1])}
