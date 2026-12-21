@@ -1,4 +1,0 @@
-feature = "feature/m16-docs-site"
-title = "Documentation, skills, overview site and deck for the release process"
-target_release = "0.4"
-notes = "Runbook, architecture, development guide, ways of working, release process and demo script for phase 2; deploy-rc skill and reworked skills; GitLab Pages site and deck. Also: dwh_deployer may create databases (first deployments of UAT 2 and RC without SA), RC's first-release rehearsal fixed, version-check job, sign-off by the commit author flagged."
