@@ -184,7 +184,7 @@ BEGIN
              [SellStartDate], [SellEndDate], [DiscontinuedDate], [ValidFrom], [ValidTo], [IsCurrent],
              [SourceModifiedDate], [InsertedBatchId], [InsertedAtUtc])
         SELECT s.[ProductBK], s.[ProductNumber], s.[ProductName], s.[Color], s.[StandardCost], s.[ListPrice], s.[ProductLine],
-               CASE s.[ProductLine] WHEN N'R' THEN N'Road' WHEN N'M' THEN N'Mountain' WHEN N'S' THEN N'Standard' END,
+               s.[ProductLineName],
                s.[Class], s.[Style], s.[Size], s.[Weight], s.[WeightUnitMeasureCode],
                s.[ProductSubcategoryBK], s.[ProductSubcategoryName], s.[ProductCategoryKey],
                s.[SellStartDate], s.[SellEndDate], s.[DiscontinuedDate], '1900-01-01', '9999-12-31', 1,
