@@ -7,6 +7,8 @@
 #   scripts/runner.sh register-ci        a second registration in the same container for the CI
 #                                        jobs (untagged, any ref): no UAT network, no archive
 #                                        volume, only the pinned SQL Server image as a service
+#   scripts/runner.sh ci-limit [N]       parallel CI jobs (default 3; each integration job runs
+#                                        its own SQL Server, about 2 GB); concurrent = N + 1 UAT
 #   scripts/runner.sh shared-runners on|off   gitlab.com instance runners for this project; off
 #                                        runs every job locally (no CI minutes used)
 #   scripts/runner.sh status             container, local registration and GitLab-side status
@@ -38,6 +40,7 @@ RUNNER_DESC="dwh-dataops local UAT runner (docker executor)"
 GITLAB_URL=https://gitlab.com
 CI_RUNNER_DESC="dwh-dataops local CI runner (docker executor)"
 CI_RUNNER_TAG=ci-local
+CI_LIMIT_DEFAULT=3
 
 ci_image() {   # single source of truth: the pinned job image in .gitlab-ci.yml
     local img
@@ -61,6 +64,21 @@ runner_id() {   # [DESCRIPTION]: id of this project's runner with that descripti
 import json, sys
 ids = [r["id"] for r in json.load(sys.stdin) if r.get("description") == sys.argv[1]]
 print(ids[0] if ids else "")' "${1:-$RUNNER_DESC}"
+}
+set_ci_limit() {   # N: the CI registration runs N jobs at once; concurrent = N + the UAT job
+    [[ "$1" =~ ^[1-9]$ ]] || die "ci-limit: a number from 1 to 9"
+    # Edited inside the container: the config holds the runner token and never leaves the volume.
+    # Only the CI registration's block changes (limit, request_concurrency), then the global cap.
+    docker exec -e N="$1" -e CI="$CI_RUNNER_DESC" "$CTR" sh -c '
+        f=/etc/gitlab-runner/config.toml
+        awk -v n="$N" -v ci="$CI" "
+            /^\\[\\[runners\\]\\]/ { inci = 0 }
+            \$0 == \"  name = \\\"\" ci \"\\\"\" { inci = 1 }
+            inci && /^  request_concurrency = / { next }
+            inci && /^  limit = / { \$0 = \"  limit = \" n \"\\n  request_concurrency = \" n }
+            /^concurrent = / { \$0 = \"concurrent = \" (n + 1) }
+            { print }" "$f" > "$f.new" && mv "$f.new" "$f"' || die "could not update the runner config"
+    log "CI runner: up to $1 jobs at once; concurrent = $(( $1 + 1 )) (one UAT job besides)"
 }
 gitlab_status() {   # ID: the runner as GitLab sees it
     glab api "runners/$1" | python3 -c '
@@ -135,12 +153,16 @@ register-ci)
         --docker-allowed-pull-policies if-not-present \
         --docker-pull-policy if-not-present \
         --docker-privileged=false \
-        --limit 1 >/dev/null 2>&1
+        --limit "$CI_LIMIT_DEFAULT" --request-concurrency "$CI_LIMIT_DEFAULT" >/dev/null 2>&1
     unset CI_SERVER_TOKEN
-    # One UAT job and one CI job at a time (the default, 1, would queue a UAT job behind CI).
-    docker exec "$CTR" sed -i 's/^concurrent = .*/concurrent = 2/' /etc/gitlab-runner/config.toml
+    set_ci_limit "$CI_LIMIT_DEFAULT"
     docker exec "$CTR" gitlab-runner verify 2>&1 | grep -oE "Verifying runner\.\.\. is (alive|valid)|ERROR.*" | sort -u || true
     log "registered; untagged jobs run in $image, services limited to $mssql"
+    ;;
+
+ci-limit)
+    registered "$CI_RUNNER_DESC" || die "no local CI runner: scripts/runner.sh register-ci first"
+    set_ci_limit "${1:-$CI_LIMIT_DEFAULT}"
     ;;
 
 shared-runners)
@@ -270,7 +292,7 @@ unregister|unregister-ci)
     ;;
 
 *)
-    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

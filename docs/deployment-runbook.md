@@ -150,8 +150,8 @@ The gitlab.com instance runners are off for the project (`scripts/runner.sh shar
 |---|---|
 | Scope | Project runner, `locked` to this project |
 | Which jobs (UAT) | `access_level = ref_protected`: protected refs only (`develop`, `feature/*`, `hotfix/*`, `release/*`, tags `v*`); tag `uat-local`; `run_untagged = false`; `limit = 1` |
-| Which jobs (CI) | `access_level = not_protected`, `run_untagged = true` (tag `ci-local`); `limit = 1`. The protected UAT/RC passwords are never given to unprotected refs. |
-| Concurrency | `concurrent = 2`: one UAT job and one CI job at a time |
+| Which jobs (CI) | `access_level = not_protected`, `run_untagged = true` (tag `ci-local`); `limit = 3` (`scripts/runner.sh ci-limit N`): each job has its own containers, and each integration job its own SQL Server (about 2 GB). The protected UAT/RC passwords are never given to unprotected refs. |
+| Concurrency | `concurrent = 4`: three CI jobs and one UAT job at a time; the UAT and RC jobs are serialized per database by their resource groups anyway |
 | Containers | `privileged = false`; pull policy `if-not-present` only. UAT: `allowed_images = mcr.microsoft.com/dotnet/sdk:*`, no services. CI: also `registry.gitlab.com/security-products/*` (secret detection); services only `mcr.microsoft.com/mssql/server:*` |
 | Secrets | The runner token lives only in the `dwh-runner-config` volume. `scripts/runner.sh` never prints it; don't run `gitlab-runner list`, which does. |
 
