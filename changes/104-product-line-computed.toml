@@ -1,0 +1,4 @@
+feature = "feature/104-product-line-computed"
+title = "Product line name as a computed column (alternative approach)"
+target_release = "unscheduled"
+notes = "dw.DimProduct.ProductLineName computed from ProductLine, bikes only."

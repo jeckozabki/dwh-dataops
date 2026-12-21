@@ -15,6 +15,9 @@ CREATE TABLE [dw].[DimProduct]
     [StandardCost]           MONEY         NULL,
     [ListPrice]              MONEY         NULL,
     [ProductLine]            NCHAR (2)     NULL,
+    [ProductLineName]        AS (CASE [ProductLine]
+                                     WHEN N'R' THEN N'Road bikes' WHEN N'M' THEN N'Mountain bikes'
+                                     WHEN N'T' THEN N'Touring bikes' END),
     [Class]                  NCHAR (2)     NULL,
     [Style]                  NCHAR (2)     NULL,
     [Size]                   NVARCHAR (5)  NULL,
