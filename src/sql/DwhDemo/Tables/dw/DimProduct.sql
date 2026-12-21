@@ -28,6 +28,8 @@ CREATE TABLE [dw].[DimProduct]
     [SellStartDate]          DATE          NULL,
     [SellEndDate]            DATE          NULL,
     [DiscontinuedDate]       DATE          NULL,
+    -- label of Class, computed
+    [ClassName]              AS (CASE [Class] WHEN N'H' THEN N'High' WHEN N'M' THEN N'Medium' WHEN N'L' THEN N'Low' END),
     [ValidFrom]              DATE          NOT NULL,
     [ValidTo]                DATE          NOT NULL CONSTRAINT [DF_DimProduct_ValidTo] DEFAULT ('9999-12-31'),
     [IsCurrent]              BIT           NOT NULL CONSTRAINT [DF_DimProduct_IsCurrent] DEFAULT ((1)),

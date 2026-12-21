@@ -1,0 +1,4 @@
+feature = "feature/102-product-class-name"
+title = "Product class name on DimProduct and vInternetSales"
+target_release = "0.4"
+notes = "dw.DimProduct.ClassName (High, Medium, Low), computed from Class; dw.vInternetSales.ProductClass."
