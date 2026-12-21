@@ -1,4 +1,0 @@
-feature = "feature/m11-environments"
-title = "UAT 1, UAT 2 and RC environments"
-target_release = "0.4"
-notes = "Deployment environments UAT 1, UAT 2 and RC (instance + database targets, own RC instance and logins)."

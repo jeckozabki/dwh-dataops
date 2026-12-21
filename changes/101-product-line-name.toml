@@ -1,4 +1,0 @@
-feature = "feature/101-product-line-name"
-title = "Product line name on DimProduct and vInternetSales"
-target_release = "0.4"
-notes = "dw.DimProduct.ProductLineName (Road, Mountain, Touring, Standard), SCD Type 1, also in dw.vInternetSales."

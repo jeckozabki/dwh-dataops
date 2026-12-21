@@ -1,4 +1,0 @@
-feature = "feature/m12-uat-compositions"
-title = "Shared UAT compositions"
-target_release = "0.4"
-notes = "Shared UAT databases are deployed as compositions: develop plus each feature under test at a recorded commit."
