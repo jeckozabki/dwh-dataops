@@ -8,6 +8,7 @@ SELECT
     od.[Year]                  AS [OrderYear],
     od.[Month]                 AS [OrderMonth],
     p.[ProductBK],
+    p.[ClassName]              AS [ProductClass],
     p.[ProductNumber],
     p.[ProductName],
     p.[ProductLineName],
