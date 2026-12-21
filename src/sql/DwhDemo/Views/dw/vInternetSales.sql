@@ -10,6 +10,7 @@ SELECT
     p.[ProductBK],
     p.[ProductNumber],
     p.[ProductName],
+    p.[ProductLineName],
     p.[Size]                   AS [ProductSize],
     p.[Weight]                 AS [ProductWeight],
     p.[WeightUnitMeasureCode],
