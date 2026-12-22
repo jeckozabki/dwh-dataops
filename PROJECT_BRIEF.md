@@ -152,7 +152,7 @@ Rules:
 2. The merge request pipeline validates the code, builds the dacpac, runs the CI tests on a disposable SQL Server, and reports the feature's change set and overlaps (§9.4).
 3. A manual job deploys the feature to a shared UAT database (UAT 1 or UAT 2), as part of that database's composition (§9.3). Every deployment follows §10: deployment report, rollback script, history.
 4. An ETL batch is run in UAT and the data-quality checks must pass.
-5. Acceptance is recorded with a manual sign-off job. The sign-off is valid only for the feature commit in the composition currently deployed in its UAT database.
+5. A change to documentation only (docs, site, feature records) skips the tests, and steps 3 to 5: there is nothing to accept in UAT. Otherwise, acceptance is recorded with a manual sign-off job. The sign-off is valid only for the feature commit in the composition currently deployed in its UAT database.
 6. The merge request can be merged only when the pipeline is green, the sign-off matches the head commit, the branch is up to date with develop, and the target release allows the merge (§9.5). If develop moved after the sign-off, the branch is rebased and redeployed to UAT. Acceptance is repeated when the overlap report shows shared objects with the changes merged in the meantime, or with other features changed in the same UAT database since the sign-off. Otherwise a passing smoke test and ETL batch are enough.
 7. After the merge, the feature reaches UAT through develop, and no clean-up is needed. A feature that is abandoned or rejected is removed from its UAT database by a manual job (§9.3).
 

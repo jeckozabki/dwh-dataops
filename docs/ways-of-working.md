@@ -42,7 +42,7 @@ flowchart LR
 | The pipeline is green, and the overlap report has been reviewed | The `lint`, `unit`, `build` and `integration` jobs pass. `change-set` shows the change set and overlaps (MR widget "Overlap report"). |
 | It is reversible, or its irreversible step is approved and moved to a later release | `deploy.sh` classifies every deployment, and an irreversible one is blocked (exit 4) unless approved. |
 | It is deployed to UAT 1 or 2 in its composition, an ETL batch ran, and DQ passes | The `deploy-uatN` and `etl-uatN` jobs succeed. `deploy.DeploymentHistory.Composition` lists the feature at its commit. |
-| The sign-off matches the merged commit | `uat-signoff` passes only for this commit, deployed, with a successful batch after the deployment. Semi-linear merges plus "pipelines must succeed" mean the signed-off commit is the merged one. |
+| The sign-off matches the merged commit (documentation-only changes need no UAT, and `uat-signoff` passes by itself) | `uat-signoff` passes only for this commit, deployed, with a successful batch after the deployment. Semi-linear merges plus "pipelines must succeed" mean the signed-off commit is the merged one. |
 | Its target release and dependencies are recorded | `changes/<slug>.toml` exists, and `lint` fails a feature branch without it. |
 | It is merged, or held with a target release and a reason | A held feature has `target_release` later than the next cut, and a `held_reason`. The release cut check lists it. |
 | The documentation is updated | The merge request review. |

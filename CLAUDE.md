@@ -83,7 +83,9 @@ change `DacVersion` (the release cut does).
   never pass `DropPermissionsNotInSource=True` against a live database (it revokes the users' CONNECT);
   it is used only for offline dacpac-vs-dacpac scripts (rollback, release package).
 - CI: `.gitlab-ci.yml` (branch pipelines on feature/hotfix/release/develop, rc and final tags). The integration job runs
-  `scripts/run-db-suites.sh`, the same script as `make test`. Keep the two in step; images are pinned by digest.
+  `scripts/run-db-suites.sh`, the same script as `make test`. Keep the two in step. `unit` and `integration` skip
+  their tests on documentation-only changes, and `uat-signoff` passes by itself (`scripts/ci-docs-only.sh`: unknown
+  files count as code; a new top-level path also goes into the `paths` of `uat-signoff`); images are pinned by digest.
 - SQL lint: `make lint-sql` (sqlfluff, `.sqlfluff`). Do not add rule exclusions or `noqa`
   without a written reason.
 - Conventions: surrogate keys `<Entity>Key INT IDENTITY`, business keys `<Entity>BK`,
