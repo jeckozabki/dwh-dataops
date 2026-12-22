@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -83,10 +84,38 @@ def test_code_in_an_earlier_push_still_counts(repo: Path) -> None:
     assert not docs_only(repo)[0]
 
 
-def test_moving_code_into_docs_or_deleting_runs_the_tests(repo: Path) -> None:
+def test_moving_code_into_docs_runs_the_tests(repo: Path) -> None:
     git(repo, "mv", "src/a.sql", "docs/a.sql")
     git(repo, "commit", "-q", "-m", "move")
     assert "src/a.sql" in docs_only(repo)[1]
+
+
+def test_deleting_documentation_is_documentation(repo: Path) -> None:
+    git(repo, "rm", "-q", "docs/a.md")
+    git(repo, "commit", "-q", "-m", "delete")
+    assert docs_only(repo)[0]
+
+
+def test_uat_signoff_waits_for_a_person_for_every_code_file() -> None:
+    """The paths of uat-signoff in .gitlab-ci.yml and the script agree on every file here."""
+    root = SCRIPT.parents[1]
+    job = (root / ".gitlab-ci.yml").read_text(encoding="utf-8").split("\nuat-signoff:\n")[1]
+    block = job.split("paths:", 1)[1].split("when: manual", 1)[0]
+    globs = re.findall(r'- "(.+)"', block)
+    for glob_ in [g for g in globs if "{" in g]:  # GitLab expands braces, Python does not
+        head, choices, tail = re.fullmatch(r"(.*)\{(.*)\}(.*)", glob_).groups()  # type: ignore[union-attr]
+        globs.remove(glob_)
+        globs += [head + choice + tail for choice in choices.split(",")]
+    tracked = git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
+    out = subprocess.run(  # noqa: S603 - fixed repository script
+        [str(SCRIPT), "--code-files"],
+        input="\n".join(tracked) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    manual = {f for f in tracked if any(PurePosixPath(f).full_match(g) for g in globs)}
+    assert manual == set(out.stdout.splitlines()) and "src/sql/DwhDemo/DwhDemo.sqlproj" in manual
 
 
 def test_no_change_runs_the_tests(repo: Path) -> None:

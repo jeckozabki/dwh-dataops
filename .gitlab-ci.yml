@@ -472,6 +472,10 @@ rollback-uat2:
 # records who signed off (archive: /deployments/<uat|uat2>/signoffs/). It does not allow failure,
 # so the pipeline stays blocked until it has run: "pipelines must succeed" keeps the MR unmergeable.
 # A new commit (a fix, or a rebase onto develop) is a new pipeline that needs a new sign-off.
+# A change to documentation only needs no UAT: the job then runs by itself and passes. The paths
+# below decide only whether it waits for a person. When it runs by itself, scripts/ci-docs-only.sh
+# must confirm that the change is documentation, so a path missing here fails the job; it can never
+# skip the sign-off. tests/unit/test_ci_docs_only.py keeps the two in step.
 uat-signoff:
   extends: .uat
   stage: signoff
@@ -480,12 +484,34 @@ uat-signoff:
       artifacts: false
   rules:
     - if: $CI_COMMIT_BRANCH =~ /^feature\//
+      changes:
+        compare_to: refs/heads/develop
+        paths:                          # everything that is not documentation
+          - "src/**/*"
+          - "scripts/**/*"
+          - "tests/**/*"
+          - "deploy/**/*"
+          - "docker/**/*"
+          - ".vscode/**/*"
+          - ".claude/*"
+          - "changes/*.md"
+          - ".*"
+          - "Makefile"
+          - "*.{toml,json,lock}"
       when: manual
       allow_failure: false
+    - if: $CI_COMMIT_BRANCH =~ /^feature\//
+      variables: {SIGNOFF: automatic}
   variables:
     DWH_SQL_USER: dwh_deployer
     DWH_SQL_PASSWORD: $UAT_DEPLOYER_PASSWORD
     SIGNOFF_NOTE: ""                    # optional: what was accepted, e.g. a test-evidence link
+    SIGNOFF: by-tester
+    GIT_DEPTH: "0"                      # ci-docs-only.sh compares with develop
+  before_script:
+    - if ./scripts/ci-docs-only.sh; then exit 0; fi
+    - test "$SIGNOFF" != automatic || { echo "ERROR - this change needs a UAT sign-off, but the file above is not in the paths of uat-signoff in .gitlab-ci.yml. Add it there."; exit 1; }
+    - !reference [.uat, before_script]
   script:
     - test -n "$UAT_DEPLOYER_PASSWORD" || { echo "UAT_DEPLOYER_PASSWORD not available (protected variable; protected branches only)"; exit 3; }
     - ./scripts/uat-signoff.sh "$CI_COMMIT_BRANCH" "$CI_COMMIT_SHA" uat1 uat2

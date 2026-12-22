@@ -1,4 +1,4 @@
 feature = "feature/ci-skip-tests-docs-only"
-title = "CI skips the tests on documentation-only changes"
+title = "CI skips the tests and the UAT sign-off on documentation-only changes"
 target_release = "0.5"
-notes = "The unit and integration jobs end at once when a feature branch or its merge changes only documentation, the site or feature records; anything else, tags, release and hotfix branches run every test."
+notes = "The unit and integration jobs end at once when a feature branch or its merge changes only documentation, the site or feature records, and uat-signoff passes by itself; anything else, tags, release and hotfix branches run every test."

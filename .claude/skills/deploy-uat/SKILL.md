@@ -38,6 +38,9 @@ UAT 1 (`sqlserver-uat`/`DwhDemo`) and UAT 2 (`sqlserver-uat`/`DwhDemo_UAT2`) are
 8. **After the merge:** `refresh-uatN` on the new `develop` pipeline takes the merged feature out of the composition (its objects stay, through develop).
 9. **Report:** the job and ref, the composition before and after (`make deploy-history ENV=<env>`), the operations, the classification, what the rollback would discard, the smoke result, overlaps reported. The archive entry is the job artifact `uat-deployment/<ref>/`, or `make uat-archive ENV=<env> REF=<ref>`.
 
+## Documentation-only features
+The tests are skipped and `uat-signoff` passes by itself (`scripts/ci-docs-only.sh`): no UAT jobs. Merging still needs approval.
+
 ## Other jobs
 - **`remove-from-uatN`** (feature pipeline): the feature leaves the composition; its objects are dropped. Data loss blocks it (exit 4).
 - **A held feature** (accepted, waiting for another team's date): it stays signed off and in UAT, unmerged; its record says why (`held_reason`, a dated dependency).
