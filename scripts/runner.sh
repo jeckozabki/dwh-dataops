@@ -19,7 +19,8 @@
 #                                        idempotent: default branch develop, semi-linear merges,
 #                                        pipelines must succeed, protected feature/* hotfix/*
 #                                        (Developers, force push) release/* and tags v*
-#                                        (Maintainers), main frozen
+#                                        (Maintainers), main frozen, outdated-deployment
+#                                        protection off (compose.py checks commits)
 #   scripts/runner.sh migrate-archive    copy a local UAT archive (.data/deployments/uat) into the
 #                                        runner's archive volume (existing entries are kept)
 #   scripts/runner.sh archive [ENV [REF]]  list the archive volume (all environments, or one:
@@ -214,8 +215,13 @@ protect-develop)
 
 gitlab-settings)
     glab api --method PUT projects/:id -f default_branch=develop -f merge_method=rebase_merge \
-        -f only_allow_merge_if_pipeline_succeeds=true -f allow_merge_on_skipped_pipeline=false >/dev/null
+        -f only_allow_merge_if_pipeline_succeeds=true -f allow_merge_on_skipped_pipeline=false \
+        -f ci_forward_deployment_enabled=false >/dev/null
     log "default branch develop; semi-linear merges; pipelines must succeed"
+    # Off: GitLab would refuse any job of a pipeline older than the last one that deployed to the
+    # environment, across all branches, so a feature deployment blocks develop's refresh-uatN and
+    # rollback-uatN. compose.py refuses an outdated feature commit instead.
+    log "prevent outdated deployment jobs: off (compose.py checks the feature's commit)"
     protect() {  # name push merge force
         if glab api "projects/:id/protected_branches/${1//\//%2F}" >/dev/null 2>&1; then
             log "$1 already protected"

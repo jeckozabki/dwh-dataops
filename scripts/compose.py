@@ -124,7 +124,17 @@ def plan(
 
     if feature is not None:
         branch, sha = _feature_arg(feature)
-        sha = resolve_commit(repo, sha) if sha else resolve_branch(repo, branch)
+        tip = resolve_branch(repo, branch)
+        sha = resolve_commit(repo, sha) if sha else tip
+        if sha != tip:
+            # Only the branch's newest commit may enter UAT: an older pipeline (before a fix or a
+            # rebase) would deploy an outdated commit. This replaces GitLab's "prevent outdated
+            # deployment jobs", which compares pipelines across all branches of an environment
+            # and so also blocks develop's refresh and rollback jobs.
+            raise ComposeError(
+                f"{branch}@{sha[:8]} is not the branch's current commit ({tip[:8]}): "
+                "deploy from the branch's newest pipeline"
+            )
         if is_ancestor(repo, sha, base_sha):
             raise ComposeError(f"{branch}@{sha[:8]} is already in {base}: nothing to test in UAT")
         for f in features:

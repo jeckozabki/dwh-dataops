@@ -77,6 +77,7 @@ flowchart LR
 
 | Pitfall | What prevents it here |
 |---|---|
+| Deploying an outdated commit of a feature from an older pipeline (before a fix or a rebase). | **Check.** `compose.py` deploys a feature only at its branch's current commit. GitLab's own *Prevent outdated deployment jobs* is off: it compares pipelines across all branches of an environment, so it blocked develop's refresh and rollback jobs. |
 | Accepting a feature against an outdated develop, and merging without a rebase. | **Check.** Semi-linear merges: GitLab refuses to merge a branch that isn't up to date. A rebase makes a new commit, and a new commit needs a new deployment and `uat-signoff`, which is bound to the commit SHA. |
 | Long-held branches that drift until the release cut. | **Check + rule.** The overlap report includes held branches. The rule is to rebase a held branch whenever develop changes an object it overlaps. `release-readiness` lists held features on every develop pipeline. |
 | Deploying one feature's dacpac to a shared UAT database, which removes or reverts the other features under test. | **Check.** There is no job that deploys a single feature to UAT. `deploy-uatN` always builds the whole composition (`compose-uat.sh`). |

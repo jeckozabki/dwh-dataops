@@ -46,9 +46,8 @@ glab api --method POST projects/:id/jobs/<id>/play -H 'Content-Type: application
 `play` only works on a job that is still `manual`. Once a rollback job has run in a pipeline, use the job of a newer
 pipeline (`develop`; for RC, the candidate's pipeline only has one): `retry` reruns a job without job variables, so the
 confirmation would be missing. Break-glass on the host: `make rollback-uat ENV=<env> REF=<ref>`.
-A `403 Forbidden` on `play` means GitLab's *Prevent outdated deployment jobs*: a newer pipeline (often a feature's) has
-deployed to that UAT database since. Start a new develop pipeline (`glab api --method POST projects/:id/pipeline -f ref=develop`)
-and play its job; the UAT jobs have `needs: []`.
+GitLab's *Prevent outdated deployment jobs* is off for the project, so the job of any develop pipeline can be played
+(a `403 Forbidden` means the setting was turned back on: `scripts/runner.sh gitlab-settings`).
 `rollback.sh` refuses unless that deployment is the current version and the target still matches it (no drift). It then:
 1. applies the script;
 2. verifies the target equals the previous version (including role permissions);
