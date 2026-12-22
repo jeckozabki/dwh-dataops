@@ -75,6 +75,17 @@ variables:
     - uv sync --frozen
     - export PATH="$CI_PROJECT_DIR/.venv/bin:$PATH"
 
+# unit, integration: a change to documentation only (docs/, site/, *.md, feature records) needs no
+# tests. The job then ends at once, successfully: it still exists, because the UAT jobs need it.
+# Anything not known to be documentation runs the tests (scripts/ci-docs-only.sh). GIT_DEPTH "0" is
+# required in these jobs: the whole change since develop is compared, not the last push.
+.tests:
+  variables:
+    GIT_DEPTH: "0"
+  before_script:
+    - if ./scripts/ci-docs-only.sh; then exit 0; fi
+    - !reference [.toolchain, before_script]
+
 default:
   image: $CI_IMAGE
   interruptible: true
@@ -99,6 +110,7 @@ lint:
     - uv run sqlfluff lint
 
 unit:
+  extends: .tests
   stage: validate
   script:
     - mkdir -p reports
@@ -175,6 +187,7 @@ build:
 
 # ---------------------------------------------------------------- test
 integration:
+  extends: .tests
   stage: test
   needs: [build]
   timeout: 30m
@@ -324,7 +337,7 @@ merge-back-check:
     DWH_SQL_PASSWORD: $UAT_DEPLOYER_PASSWORD
     GIT_DEPTH: "0"                      # compositions merge feature commits onto develop
   needs:
-    - job: integration                  # only tested commits reach UAT
+    - job: integration                  # only tested commits (or documentation) reach UAT
       artifacts: false
   after_script:
     # Publish this run's archive entry (reports, forward + rollback scripts, manifest, composition).
