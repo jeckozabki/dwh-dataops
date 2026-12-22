@@ -17,8 +17,9 @@
 #              commit (scripts/compose-uat.sh). Never one feature's dacpac alone.
 #              feature/*: deploy-uatN (this commit joins the composition), remove-from-uatN,
 #              etl-uatN. develop: refresh-uatN (new develop; merged features drop out),
-#              etl-uatN, rollback-uatN (applies a deployment's rollback script; needs
-#              ROLLBACK_REF + CONFIRM_DATABASE).
+#              etl-uatN, restored-uatN (after a restore from production: adopts the database at
+#              the production release, then redeploys its composition), rollback-uatN
+#              (applies a deployment's rollback script; needs ROLLBACK_REF + CONFIRM_DATABASE).
 #   signoff  : feature/* only, manual and blocking: uat-signoff records the acceptance of this
 #              commit, deployed in UAT 1 or 2 with a successful ETL batch after it. With
 #              "pipelines must succeed", a feature cannot be merged without it.
@@ -403,6 +404,26 @@ refresh-uat2:
   extends: [.uat, .uat2, .compose, .manual-develop]
   environment: {action: start}
   variables: {COMPOSE_ACTION: "--refresh"}
+
+# develop: after a DBA restored the database from a production backup (ADR 0008, runbook §10): adopt it
+# at the production release, then redeploy the composition it held before (from the archive).
+.restored:
+  extends: .deployer
+  variables:
+    PRODUCTION_RELEASE: ""              # vX.Y.Z of the backup; default: the highest release tag
+  script:
+    - test -n "$UAT_DEPLOYER_PASSWORD" || { echo "UAT_DEPLOYER_PASSWORD not available (protected variable; protected branches only)"; exit 3; }
+    - dotnet tool restore
+    - git fetch --quiet --tags --force origin
+    - ./scripts/uat-restored.sh "$UAT_ENV" ${PRODUCTION_RELEASE:+--release "$PRODUCTION_RELEASE"} $DEPLOY_ARGS
+
+restored-uat1:
+  extends: [.uat, .uat1, .restored, .manual-develop]
+  environment: {action: start}
+
+restored-uat2:
+  extends: [.uat, .uat2, .restored, .manual-develop]
+  environment: {action: start}
 
 etl-uat1:
   extends: [.uat, .uat1, .etl, .manual-feature-or-develop]

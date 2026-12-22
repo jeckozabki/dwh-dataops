@@ -79,10 +79,15 @@ def test_data_quality_on_last_loaded_window(dwh: Db) -> None:
         last = dwh.rows(
             "SELECT TOP (1) WindowFrom, WindowTo FROM etl.Batch b WHERE Status = 'Succeeded' "
             "AND EXISTS (SELECT 1 FROM etl.BatchStep s WHERE s.BatchId = b.BatchId "
-            "AND s.StepName = 'load_fact_internet_sales') ORDER BY BatchId DESC"
+            "AND s.StepName = 'load_fact_internet_sales') "
+            # Batches older than the database itself came with a restore from production: they
+            # loaded production's source, which this environment's source need not match.
+            "AND b.StartedAtUtc >= (SELECT DATEADD(MINUTE, DATEDIFF(MINUTE, GETDATE(), "
+            "GETUTCDATE()), create_date) FROM sys.databases WHERE name = DB_NAME()) "
+            "ORDER BY BatchId DESC"
         )
         if not last:
-            # Valid right after a first deployment: nothing has been loaded yet.
+            # Valid right after a first deployment or a restore: nothing has been loaded here.
             pytest.skip("nothing loaded yet; set SMOKE_FROM/SMOKE_TO to force a window")
         window_from, window_to = str(last[0][0]), str(last[0][1])
     result = subprocess.run(  # noqa: S603 - fixed interpreter and arguments

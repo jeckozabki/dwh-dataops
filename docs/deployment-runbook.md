@@ -21,13 +21,14 @@ How DwhDemo is deployed to the shared UAT databases and to RC, and how a failed 
 
 ## 2. Deploying to a shared UAT database
 
-UAT 1 and UAT 2 are shared and never restored. A deployment always builds the database's whole **composition** from `develop` and the features under test. One feature's dacpac alone is never deployed, because it would remove or revert the other features.
+UAT 1 and UAT 2 are shared and never restored between features (a data refresh from production: §10). A deployment always builds the database's whole **composition** from `develop` and the features under test. One feature's dacpac alone is never deployed, because it would remove or revert the other features.
 
 | Job (manual, local runner) | Pipeline | Effect |
 |---|---|---|
 | `deploy-uat1` / `deploy-uat2` | `feature/*` | This commit joins the composition, or replaces the feature's earlier commit. The other features stay at the commits already deployed. |
 | `remove-from-uat1` / `remove-from-uat2` | `feature/*` | The feature leaves the composition and its objects are dropped. Data loss blocks it (exit 4). |
 | `refresh-uat1` / `refresh-uat2` | `develop` | The new develop comes in, and features merged into it drop out. |
+| `restored-uat1` / `restored-uat2` | `develop` | After the DBA team restored the database from production: adopts the release, then redeploys the previous composition (§10). |
 | `etl-uat1` / `etl-uat2` | `feature/*`, `develop` | An ETL batch, as `dwh_etl`. |
 | `uat-signoff` | `feature/*` | Records the acceptance of this commit (blocking; see ways-of-working). |
 
@@ -74,6 +75,7 @@ Exit codes: `0` deployed, `1` failed (see the message), `4` blocked as irreversi
 |---|---|---|
 | Blocked (exit 4) | Unchanged | Redesign the change as **expand, migrate, contract** (see §5), or get explicit approval and re-run with `DEPLOY_ARGS=--allow-irreversible`. |
 | Composition conflict (exit 5) | Unchanged | The log names the conflicting feature, or develop. Rebase the feature, or agree a merge order and deploy the other feature to the other UAT database. |
+| "it was restored" | Production's copy | Follow §10. |
 | Drift detected | Unchanged (by this run) | Find out who changed what (`drift-check.xml`). Either put the change into the project, or revert it by hand. Then deploy again. |
 | Publish failed | Usually unchanged, because SqlPackage runs the change in a transaction where possible | Read `publish.log`. Re-run `deploy.sh`: its drift check shows whether anything was applied. |
 | Smoke tests failed (exit 1) | **New version live**, history row `Failed` with `SchemaApplied = 1` | Decide between **rollback** and **fix forward** (below). |
@@ -135,7 +137,7 @@ All of them run `scripts/rc.sh` with the release package. RC is never restored. 
 | History | `deploy.DeploymentHistory` in each database (`make deploy-history ENV=<env>`) |
 | Profiles | `deploy/profiles/uat.publish.xml` (UAT 1 and 2), `rc.publish.xml`; `ci.publish.xml` for tests |
 | Hand-written data undo | `deploy/rollback/<version>.sql` (optional, appended to the generated rollback script) |
-| Tests | `tests/deploy/`. `test_rollback.py` covers baseline, a reversible deploy then rollback, an irreversible change blocked, drift refused, and the confirmation rollbacks need. `test_compose_deploy.py` covers compositions: join, keep, remove blocked, merged drops out, conflict, rollback, sign-off. `test_rc_flow.py` covers the RC flow with a real package. |
+| Tests | `tests/deploy/`. `test_rollback.py` covers baseline, a reversible deploy then rollback, an irreversible change blocked, drift refused, and the confirmation rollbacks need. `test_compose_deploy.py` covers compositions: join, keep, remove blocked, merged drops out, conflict, rollback, sign-off. `test_uat_restored.py` covers a restore from production, with a real backup. `test_rc_flow.py` covers the RC flow with a real package. |
 
 ## 8. Local runner and logins
 
@@ -194,3 +196,45 @@ To rotate a login password, change it in `docker/.env`, then run `make uat-login
 - **A shared-UAT rollback undoes a whole composition deployment,** not one feature. To take out only one feature, use `remove-from-uatN`. Tell the owners of the other features in the database before a rollback.
 - **Rolling back a baseline drops the database, with its deployment history.** The archive keeps the deployment records. On RC this only happens for its first release (0.4.0), whose rehearsal re-creates the database.
 - **Sign-offs are recorded, not restricted:** GitLab Free cannot limit who runs `uat-signoff`, so a self sign-off is flagged (`signed_off_by_author`), not blocked.
+
+## 10. UAT restored from production
+
+When we need recent production data, the **DBA team** restores one UAT database, at our request. We cannot do it ourselves. Decision and reasons: [ADR 0008](adr/0008-uat-restored-from-production.md).
+
+**Before the request**
+1. Choose the database, and tell the owners of the features in it (`make deploy-history ENV=uat2`, or `make demo-status` for the compositions). Test data entered there is lost; their code comes back.
+2. Agree a time, and start no UAT job on that database until step 3 below. The other UAT database keeps working.
+
+Nothing needs to be saved: the composition is in the deployment archive.
+
+**The request to the DBA team**
+
+> Please restore the latest production backup of `DwhDemo` over `DwhDemo_UAT2` on the UAT server, on *date/time*. `DwhDemo` on the same server is UAT 1 and must not be touched.
+> Then run the attached `uat-post-restore.sql` with `DatabaseName="DwhDemo_UAT2" UatServer="<UAT server>"`.
+> Please tell us when it is done, and **when the backup was taken**.
+> *(If the data owner requires it: mask the data before the hand-over.)*
+
+For UAT 1, the target is `DwhDemo` on the UAT server: name the server explicitly, because production's database has the same name.
+
+**After the hand-over**
+3. Run **`restored-uat2`** (develop pipeline). Set `PRODUCTION_RELEASE=vX.Y.Z` if production was not at the newest release tag when the backup was taken. The job:
+   - checks its access, and that the copy equals the release exactly;
+   - adopts it as that release, with the previous composition pending, and closes a batch that was running during the backup;
+   - deploys the composition on the current develop. Features merged meanwhile drop out.
+4. Run **`etl-uat2`** for the window under test. It fills the columns the features add, which production's data does not have.
+5. Tell the feature owners. A recorded sign-off stays valid for its commit; a feature not yet signed off needs the new batch.
+
+| The job stops with | Meaning | Action |
+|---|---|---|
+| `not db_owner` | The DBA script has not run | Ask the DBA team to run it, then run the job again. |
+| `is not at vX.Y.Z` | The copy differs from the release; the differences are listed. Nothing was registered. | Backup from another release: set `PRODUCTION_RELEASE`. Otherwise production was changed by hand: raise it, and bring the change into the project. The next release would meet the same drift. |
+| exit 5 | The composition conflicts with the current develop | It stays pending. Rebase the feature and run its `deploy-uat2`, or take it out with `remove-from-uat2`: both start from the pending composition. |
+| exit 4 | Release → composition is irreversible | It stays pending. After approval: `DEPLOY_ARGS=--allow-irreversible`. |
+| Smoke tests failed | The composition is deployed | As for any deployment: §3. |
+
+A job variable needs a job that has not run yet: use a newer develop pipeline, or run one for `develop` by hand.
+
+**Good to know**
+- Deployments from before the restore can no longer be rolled back. The redeployment can: it returns to the production release, and the composition is pending again.
+- UAT's source database is not restored with it. If it is older than production's data, a rerun replaces the facts of its window with the older source's. Ask for the source as well if the test depends on it. The smoke tests skip the reconciliation of batches that were loaded in production.
+- Other users from production stay in the database without a matching login. They have no access, and the drift check ignores users.

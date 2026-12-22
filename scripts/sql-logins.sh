@@ -72,9 +72,17 @@ BEGIN
     BEGIN
         SET @sql = N'USE ' + QUOTENAME(@db) + N';
 -- A database created by dwh_deployer (baseline deployment) is owned by it: the login is dbo.
+-- A database restored from another instance has users with that instance''s SIDs: re-map them.
 IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE sid = SUSER_SID(N''dwh_deployer''))
-    CREATE USER [dwh_deployer] FOR LOGIN [dwh_deployer];
-IF USER_ID(N''dwh_etl'') IS NULL CREATE USER [dwh_etl] FOR LOGIN [dwh_etl];
+BEGIN
+    IF USER_ID(N''dwh_deployer'') IS NULL CREATE USER [dwh_deployer] FOR LOGIN [dwh_deployer];
+    ELSE ALTER USER [dwh_deployer] WITH LOGIN = [dwh_deployer];
+END;
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE sid = SUSER_SID(N''dwh_etl''))
+BEGIN
+    IF USER_ID(N''dwh_etl'') IS NULL CREATE USER [dwh_etl] FOR LOGIN [dwh_etl];
+    ELSE ALTER USER [dwh_etl] WITH LOGIN = [dwh_etl];
+END;
 IF USER_ID(N''dwh_deployer'') IS NOT NULL ALTER ROLE [db_owner] ADD MEMBER [dwh_deployer];
 ALTER ROLE [etl_executor] ADD MEMBER [dwh_etl];
 ALTER ROLE [dw_reader] ADD MEMBER [dwh_etl];';

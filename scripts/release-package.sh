@@ -68,25 +68,7 @@ fi
 
 prev_version=""; classification="baseline"; prev_package=""
 if [[ -n "$previous" ]]; then
-    work="$(mktemp -d)"
-    trap 'git -C "$REPO_ROOT" worktree remove --force "$work/src" >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
-    mkdir -p "$out/previous"
-    prev_package=""
-    if [[ -n "${CI_JOB_TOKEN:-}" ]] && rc_prev="$(rtool rc-for-final "$previous" 2>/dev/null)" \
-        && "$REPO_ROOT/scripts/package-registry.sh" download "$rc_prev" "$work/prevpkg" >/dev/null 2>&1; then
-        rtool verify-package "$work/prevpkg" --commit "$(git -C "$REPO_ROOT" rev-parse "$previous^{commit}")" \
-            --version "${previous#v}" || die "the package of $previous ($rc_prev) fails verification"
-        cp "$work/prevpkg/DwhDemo.dacpac" "$work/prevpkg/AdventureWorksSource.dacpac" "$out/previous/"
-        prev_package="$rc_prev"
-        log "previous release $previous: the dacpacs of its package ($rc_prev, from the registry; not rebuilt)"
-    else
-        log "building previous release $previous (git worktree; no package of it in the registry)"
-        git -C "$REPO_ROOT" worktree add --detach "$work/src" "$previous" >/dev/null 2>&1
-        [[ -f "$work/src/src/sql/DwhDemo/DwhDemo.sqlproj" ]] || die "$previous has no DwhDemo project"
-        dotnet build "$work/src/src/sql/DwhDemo/DwhDemo.sqlproj" -c Release -nologo -v quiet >/dev/null
-        cp "$work/src/src/sql/DwhDemo/bin/Release/DwhDemo.dacpac" \
-           "$work/src/src/sql/AdventureWorksSource/bin/Release/AdventureWorksSource.dacpac" "$out/previous/"
-    fi
+    prev_package="$("$REPO_ROOT/scripts/release-dacpac.sh" "$previous" "$out/previous")"
     prev_version="$(dtool dacinfo "$out/previous/DwhDemo.dacpac" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 
     log "forward: $prev_version -> $new_version"

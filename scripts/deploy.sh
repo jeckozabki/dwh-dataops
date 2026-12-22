@@ -2,7 +2,8 @@
 # Controlled deployment of DwhDemo.dacpac with a generated rollback script (brief §10).
 #
 #   scripts/deploy.sh <uat1|uat2|rc|test> [--dacpac FILE] [--composition FILE]
-#                     [--allow-irreversible] [--adopt] [--expect-report FILE]
+#                     [--allow-irreversible] [--adopt [--pending-composition FILE]]
+#                     [--expect-report FILE]
 #   (uat is an alias of uat1; environments are defined in scripts/lib.sh)
 #   --composition: the dacpac is a shared-UAT composition (scripts/compose-uat.sh); the JSON is
 #   archived and recorded in deploy.DeploymentHistory.Composition.
@@ -19,18 +20,21 @@
 # Never rolls back automatically: on failure it prints the rollback command for a human.
 # First deployment into a missing database is a baseline (its rollback drops the database).
 # --adopt registers an existing, history-less database that already equals the dacpac.
+# --pending-composition (scripts/uat-restored.sh): the composition a restore from production took
+# out of the database. It is archived, not recorded as deployed: compose-uat.sh starts from it.
 # Archive: ${DEPLOY_ARCHIVE_DIR:-.data/deployments}/<history name>/<ref>/ (uat1 -> uat)
 source "$(dirname "$0")/lib.sh"
 
 env="${1:-}"; shift || true
 dacpac="$REPO_ROOT/artifacts/dacpac/DwhDemo.dacpac"; allow_irreversible=0; adopt=0; composition=""
-expect_report=""
+expect_report=""; pending=""
 while (( $# )); do
     case "$1" in
         --dacpac) dacpac="$(realpath "$2")"; shift 2 ;;
         --composition) composition="$(realpath "$2")"; shift 2 ;;
         --allow-irreversible) allow_irreversible=1; shift ;;
         --adopt) adopt=1; shift ;;
+        --pending-composition) pending="$(realpath "$2")"; shift 2 ;;
         --expect-report) expect_report="$(realpath "$2")"; shift 2 ;;
         *) die "unknown option: $1" ;;
     esac
@@ -82,6 +86,11 @@ json.dump({k: v for k, v in {
     "composition": json.load(open(comp)) if os.path.exists(comp) else None,
     # The composition this deployment replaces: a rollback restores it (rollback.sh).
     "previous_composition": json.load(open("$dir/state-before.json")).get("composition"),
+    # A composition waiting to be redeployed after a restore from production (uat-restored.sh).
+    # The deployment that replaces that state keeps it, so that its rollback can restore it too.
+    "pending_composition": json.load(open("$pending")) if "$pending" else None,
+    "previous_pending_composition": (json.load(open("${prev_dir:-}/deployment.json")).get("pending_composition")
+        if os.path.exists("${prev_dir:-}/deployment.json") else None),
 }.items()}, open(sys.argv[1], "w"), indent=2)
 PY
 }
@@ -90,8 +99,10 @@ if (( adopt )); then
     [[ "$db_exists" == "true" && "$has_history" == "false" ]] \
         || die "[$env] --adopt needs an existing database without deployment history"
     action=adopt
-    assert_target_matches "$dacpac" "$profile" "$dir/adopt-check.xml" \
-        || die "[$env] database differs from the dacpac; cannot adopt it as version $new_version"
+    if ! assert_target_matches "$dacpac" "$profile" "$dir/adopt-check.xml"; then
+        report_operations "$dir/adopt-check.xml" || true
+        die "[$env] database differs from the dacpac (above: what would make it equal); cannot adopt it as version $new_version"
+    fi
     status=Succeeded; schema_applied=1; notes="existing database adopted as version $new_version"
     manifest; id="$(dtool record "$dir/deployment.json")"
     log "[$env] adopted $database as version $new_version (history id $id, ref $ref)"
@@ -103,7 +114,7 @@ if [[ "$db_exists" != "true" ]]; then
     baseline=1
     log "[$env] $database does not exist: baseline deployment (its rollback drops the database)"
 elif [[ "$has_history" != "true" ]]; then
-    die "[$env] $database exists without deployment history; verify it, then register it with --adopt"
+    die "[$env] $database exists without deployment history; verify it, then register it with --adopt (restored from production? scripts/uat-restored.sh)"
 else
     # The archive is found by ref under DEPLOY_ARCHIVE_DIR (not by the recorded absolute path),
     # so it can move, e.g. from the working copy to the runner's archive volume.

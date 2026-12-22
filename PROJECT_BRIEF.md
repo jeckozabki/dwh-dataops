@@ -158,13 +158,14 @@ Rules:
 
 ### 9.3 Shared UAT environments
 
-The team tests features in two shared UAT databases, UAT 1 and UAT 2. Several features are deployed to the same database and tested at the same time. UAT databases are never restored or reset between features: that is too slow, and other features are still under test in them.
+The team tests features in two shared UAT databases, UAT 1 and UAT 2. Several features are deployed to the same database and tested at the same time. UAT databases are never restored or reset between features: that is too slow, and other features are still under test in them. The one exception is a refresh of the data from production (below).
 
 - **Composition.** The state of a UAT database is its composition: the current develop, plus the features under test in it, each at a recorded commit. A UAT deployment always builds and deploys the whole composition as one dacpac. It never deploys a single feature's dacpac. A dacpac describes the whole database, so deploying one feature's dacpac would remove or revert the other features under test.
 - **Recorded with each deployment.** The develop commit and each feature commit are recorded in the deployment history and archive. Deploying a feature updates only that feature's commit. The other features stay at the commits already deployed.
 - **Joining and leaving.** A feature joins a UAT database on its first deployment there, and is updated by redeploying. It leaves when it is merged into develop, because it then arrives through develop. It also leaves when a manual job removes it. Removing a feature drops its objects. If that loses data, the deployment is classified as irreversible and needs approval, like any other (§10).
 - **Develop moves on.** After a merge into develop, the next deployment to each UAT database brings in the new develop. The change is usually small, because the merged feature was already there.
 - **Conflicts.** If the features of a composition cannot be merged together in Git, or do not build together, the deployment stops and reports the conflicting features. They must be coordinated: one is rebased onto the other, or moved to the other UAT database.
+- **Restored from production.** From time to time, at the team's request, the DBA team restores one UAT database from a production backup, to get recent data. The team cannot do this itself. Afterwards a manual job checks that the copy equals a production release, registers it, and redeploys the composition the database held before. No feature under test may be lost silently, whether or not the restore was announced (ADR 0008).
 - **Tested alongside other features.** An accepted feature was tested together with the other features in its UAT database. A feature must not depend on another unmerged feature unless the dependency is declared (§9.4). The merge request pipeline still tests each feature on its own, against develop.
 - **Demo.** UAT 1 and UAT 2 are two databases on the UAT instance.
 

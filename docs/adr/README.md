@@ -8,4 +8,5 @@
 | [0004](0004-local-docker-runner-for-uat.md) | UAT is deployed by a local GitLab runner container | Accepted (amended by 0007) |
 | [0005](0005-dedicated-logins.md) | Dedicated SQL logins with server-level read grants, no SA in pipelines | Accepted (amended by 0007) |
 | [0006](0006-python-runner-mssql-python.md) | The ETL runner is Python with mssql-python; the logic stays in T-SQL | Accepted |
-| [0007](0007-release-branches-and-shared-uat.md) | Release branches, shared UAT compositions and an RC database | Accepted |
+| [0007](0007-release-branches-and-shared-uat.md) | Release branches, shared UAT compositions and an RC database | Accepted (amended by 0008) |
+| [0008](0008-uat-restored-from-production.md) | A shared UAT database restored from production rejoins the process | Accepted |

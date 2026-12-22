@@ -41,7 +41,7 @@ flowchart LR
 | dev | `sqlserver-dev`, `127.0.0.1:14330` | AdventureWorks2022, AdventureWorksDW2022 (reference) | `make publish-dev` | Development and exploration |
 | test | `sqlserver-test`, `127.0.0.1:14332`, no volumes | Fixture source `AwFixture` (stub dacpac + `tests/fixtures/source_seed.sql`) | `scripts/deploy-test-dbs.sh` | `make test`; created and removed on each run |
 | CI | `mssql` service container of the integration job | The same fixtures | The same script | Merge request and branch pipelines |
-| UAT 1 (`uat1`, alias `uat`) | `sqlserver-uat`, `127.0.0.1:14331`, network `dwh-uat`; database `DwhDemo` | AdventureWorks2022 | Manual pipeline jobs | Shared acceptance of several features at once; long-lived, never restored. Its history and archive keep the name `uat`. |
+| UAT 1 (`uat1`, alias `uat`) | `sqlserver-uat`, `127.0.0.1:14331`, network `dwh-uat`; database `DwhDemo` | AdventureWorks2022 | Manual pipeline jobs | Shared acceptance of several features at once; long-lived, restored only from production by the DBA team (ADR 0008). Its history and archive keep the name `uat`. |
 | UAT 2 (`uat2`) | the same instance; database `DwhDemo_UAT2` | AdventureWorks2022 (shared) | Manual pipeline jobs | A second shared acceptance database |
 | RC (`rc`) | `sqlserver-rc`, `127.0.0.1:14333`, network `dwh-uat`; database `DwhDemo` | AdventureWorks2022 | Manual jobs on release candidate tags | Release verification at the production version; its own instance and logins |
 | production | not part of the demo | | A person, from a release package | Never deployed by CI |

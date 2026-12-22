@@ -55,8 +55,11 @@ ctool() { uv run --project "$REPO_ROOT" python "$REPO_ROOT/scripts/compose.py" "
 
 # 1. The composition deployed now (none before the first composition deployment).
 dtool state "$(env_history_name "$env")" > "$out/state.json"
-python3 -c 'import json,sys; c=json.load(open(sys.argv[1])).get("composition"); print(json.dumps(c or {}))' \
-    "$out/state.json" > "$out/current.json"
+# After a restore from production the history is production's. The composition to start from is
+# then the pending one in the archive (scripts/uat-restored.sh); starting from none would silently
+# take every other feature out of the database.
+dtool current-composition "$out/state.json" "${DEPLOY_ARCHIVE_DIR:-$REPO_ROOT/.data/deployments}/$(env_history_name "$env")" \
+    > "$out/current.json" || die "[$env] cannot tell what this database holds; nothing was changed"
 
 # 2. The next composition.
 ctool plan --repo "$repo" --env "$env" --base "$base" --current "$out/current.json" "${action[@]}" \
