@@ -35,3 +35,8 @@ GO
 CREATE NONCLUSTERED INDEX [IX_FactInternetSales_ProductKey]
     ON [dw].[FactInternetSales] ([ProductKey] ASC);
 GO
+
+-- Hotfix 0.4.1: reports by customer scanned the whole table.
+CREATE NONCLUSTERED INDEX [IX_FactInternetSales_CustomerBK]
+    ON [dw].[FactInternetSales] ([CustomerBK] ASC);
+GO
