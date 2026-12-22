@@ -7,7 +7,11 @@
 # are verified, it must have been built from this commit, and it is copied unchanged, with a
 # promotion.json beside it. Nothing is rebuilt.
 # The package holds this version's dacpacs plus, generated offline against the previous release
-# (default: the highest final tag vA.B.C below this version, by semver, on any branch):
+# (default: the highest final tag vA.B.C below this version, by semver, on any branch). The
+# previous release's dacpacs come from its promoted package in the registry when there is one:
+# they are the files production runs, and RC holds exactly those, so rc.sh can compare checksums.
+# A rebuild of the same tag gives the same schema but different bytes. Only a release without a
+# package (before M15, or outside CI) is built from its tag.
 #   forward.sql / deploy-report.xml   previous release -> this release
 #   classification.json               reversible or irreversible (data loss)
 #   rollback.sql / rollback-report.xml / rollback-discards.json   this release -> previous release
@@ -62,17 +66,27 @@ if [[ -z "$previous" ]]; then
     previous="$(rtool previous-release "$new_version")"
 fi
 
-prev_version=""; classification="baseline"
+prev_version=""; classification="baseline"; prev_package=""
 if [[ -n "$previous" ]]; then
     work="$(mktemp -d)"
     trap 'git -C "$REPO_ROOT" worktree remove --force "$work/src" >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
-    log "building previous release $previous (git worktree)"
-    git -C "$REPO_ROOT" worktree add --detach "$work/src" "$previous" >/dev/null 2>&1
-    [[ -f "$work/src/src/sql/DwhDemo/DwhDemo.sqlproj" ]] || die "$previous has no DwhDemo project"
-    dotnet build "$work/src/src/sql/DwhDemo/DwhDemo.sqlproj" -c Release -nologo -v quiet >/dev/null
     mkdir -p "$out/previous"
-    cp "$work/src/src/sql/DwhDemo/bin/Release/DwhDemo.dacpac" \
-       "$work/src/src/sql/AdventureWorksSource/bin/Release/AdventureWorksSource.dacpac" "$out/previous/"
+    prev_package=""
+    if [[ -n "${CI_JOB_TOKEN:-}" ]] && rc_prev="$(rtool rc-for-final "$previous" 2>/dev/null)" \
+        && "$REPO_ROOT/scripts/package-registry.sh" download "$rc_prev" "$work/prevpkg" >/dev/null 2>&1; then
+        rtool verify-package "$work/prevpkg" --commit "$(git -C "$REPO_ROOT" rev-parse "$previous^{commit}")" \
+            --version "${previous#v}" || die "the package of $previous ($rc_prev) fails verification"
+        cp "$work/prevpkg/DwhDemo.dacpac" "$work/prevpkg/AdventureWorksSource.dacpac" "$out/previous/"
+        prev_package="$rc_prev"
+        log "previous release $previous: the dacpacs of its package ($rc_prev, from the registry; not rebuilt)"
+    else
+        log "building previous release $previous (git worktree; no package of it in the registry)"
+        git -C "$REPO_ROOT" worktree add --detach "$work/src" "$previous" >/dev/null 2>&1
+        [[ -f "$work/src/src/sql/DwhDemo/DwhDemo.sqlproj" ]] || die "$previous has no DwhDemo project"
+        dotnet build "$work/src/src/sql/DwhDemo/DwhDemo.sqlproj" -c Release -nologo -v quiet >/dev/null
+        cp "$work/src/src/sql/DwhDemo/bin/Release/DwhDemo.dacpac" \
+           "$work/src/src/sql/AdventureWorksSource/bin/Release/AdventureWorksSource.dacpac" "$out/previous/"
+    fi
     prev_version="$(dtool dacinfo "$out/previous/DwhDemo.dacpac" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 
     log "forward: $prev_version -> $new_version"
@@ -98,6 +112,7 @@ json.dump({
     "version": "$new_version", "tag": "${CI_COMMIT_TAG:-}" or None,
     "commit_sha": "$commit_sha",
     "previous_release": "$previous" or None, "previous_version": "$prev_version" or None,
+    "previous_package": "$prev_package" or None,
     "classification": "$classification", "pipeline_id": "${CI_PIPELINE_ID:-}" or None,
 }, open(sys.argv[1], "w"), indent=2)
 PY
