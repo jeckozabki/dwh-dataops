@@ -91,7 +91,7 @@
 
 <section class="block" id="uat">
   <div class="wrap">
-    <h2>Shared UAT without restores</h2>
+    <h2>Shared UAT, one composition</h2>
     <p class="intro">A shared UAT database always holds a <b>composition</b>: <code>develop</code> plus every feature under test, each at a recorded commit, merged and built as one. Deploying one feature never removes the others.</p>
     <div class="grid c3">
       <div class="card"><span class="tag">Join</span><h3>A feature is deployed</h3><p>It joins the composition, or replaces its own earlier commit. The other features stay at the commits already deployed.</p></div>
@@ -100,6 +100,7 @@
       <div class="card"><span class="tag">Merge</span><h3>Merged features drop out</h3><p>When develop moves, <code>refresh-uatN</code> brings it in; features merged into it leave the composition, and their changes stay, through develop.</p></div>
       <div class="card"><span class="tag">Remove</span><h3>A rejected feature leaves</h3><p><code>remove-from-uatN</code> takes one feature out. Data loss blocks it.</p></div>
       <div class="card warn"><span class="tag">Held</span><h3>Accepted, waiting for a date</h3><p>A held feature stays signed off and in UAT, unmerged. Its record names the other team and the agreed date, and the release cut lists it.</p></div>
+      <div class="card"><span class="tag">Restore</span><h3>Recent data from production</h3><p>The DBA team restores a UAT database on request. <code>restored-uatN</code> checks the copy against its release, then brings every feature back.</p></div>
     </div>
   </div>
 </section>
@@ -128,6 +129,7 @@
         <tbody>
           <tr><td>Two features change the same object unnoticed</td><td><span class="pill check">check</span> Change set and overlap report on every push, and again when deploying into a shared database</td><td class="mono">change-set, compose-uat.sh</td></tr>
           <tr><td>One feature's deployment wipes another's test state</td><td><span class="pill check">check</span> Shared UAT is only ever deployed as a whole composition</td><td class="mono">deploy-uatN</td></tr>
+          <tr><td>A UAT restore from production drops the features under test</td><td><span class="pill block">blocks</span> UAT deployments refuse a restored database until it is registered; its features then come back from the archive</td><td class="mono">restored-uatN</td></tr>
           <tr><td>The merged commit is not the accepted one</td><td><span class="pill block">blocks</span> Sign-off bound to the commit, required to merge; semi-linear merges force a rebase, which needs a new sign-off</td><td class="mono">uat-signoff</td></tr>
           <tr><td>A feature ships before the partner team is ready</td><td><span class="pill block">blocks</span> Target release and dated dependencies in the feature record; the cut check fails on a merged feature for a later release</td><td class="mono">release-cut-check</td></tr>
           <tr><td>Parallel features conflict on the version</td><td><span class="pill check">check</span> Only the release cut sets the version; features get a warning</td><td class="mono">version-check</td></tr>

@@ -284,6 +284,7 @@ Push the branch: its pipeline (a branch pipeline, also once the MR exists) runs 
 
 See [deployment-runbook.md](deployment-runbook.md). In short:
 - Shared UAT databases are always deployed as a composition (`scripts/compose-uat.sh`, `make compose-uat`). `deploy.sh` verifies the target, checks for drift, generates and classifies the deployment, generates the **rollback script**, publishes, verifies, runs the smoke tests and records the deployment.
+- `make uat-restored ENV=<env> RELEASE=vX.Y.Z` brings a UAT database back after the DBA team restored it from production (break-glass; normally the `restored-uatN` job, runbook §10).
 - `make rollback-uat ENV=<env> REF=<ref>` applies a deployment's rollback script, after confirmation (break-glass; normally the `rollback-uatN` / `rollback-rc` jobs).
 - Irreversible changes are blocked unless explicitly approved.
 - RC: `scripts/rc.sh deploy|verify|rehearse|signoff <package>`, run by the RC jobs.
@@ -305,7 +306,7 @@ See [deployment-runbook.md](deployment-runbook.md). In short:
 | package | `release-promote` | Final tags: the accepted candidate's package, verified and unchanged. |
 | package | `pages` | develop: the overview site and deck (`site/`, `make site`) on GitLab Pages. Who can open it is set in Settings > Pages (private projects: members only by default). |
 | package | `release-readiness`, `merge-back-check` | develop (and release branches): what a cut now would contain; release fixes missing from develop. Informational. |
-| uat, signoff | `deploy-uatN`, `remove-from-uatN`, `refresh-uatN`, `etl-uatN`, `rollback-uatN`, `uat-signoff` | Local runner, manual (runbook §2). |
+| uat, signoff | `deploy-uatN`, `remove-from-uatN`, `refresh-uatN`, `etl-uatN`, `restored-uatN`, `rollback-uatN`, `uat-signoff` | Local runner, manual (runbook §2; `restored-uatN`: §10). |
 | rc | `rc-deploy`, `rc-verify`, `rc-rehearse`, `rc-signoff`, `rollback-rc` | Local runner, manual, release candidate tags ([release-process.md](release-process.md)). |
 
 Notes:

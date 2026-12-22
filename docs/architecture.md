@@ -106,7 +106,7 @@ flowchart LR
     B --> T[test<br/>integration on mssql service]
     T -. manual .-> U[uat<br/>deploy-uatN · remove-from-uatN · etl-uatN]
     U -. manual, blocking .-> S[signoff<br/>uat-signoff]
-    D[develop pipeline] --> T2[validate · build · test] -. manual .-> R[refresh-uatN · etl-uatN · rollback-uatN]
+    D[develop pipeline] --> T2[validate · build · test] -. manual .-> R[refresh-uatN · etl-uatN · restored-uatN · rollback-uatN]
     RCT[tag vX.Y.Z-rc.N] --> PKG[package<br/>release-package: build once, registry] -. manual .-> RC[rc<br/>rc-deploy · rc-verify · rc-rehearse · rc-signoff]
     FT[tag vX.Y.Z] --> PR[release-promote<br/>verified, not rebuilt]
 ```
@@ -132,6 +132,8 @@ Every deployment runs `scripts/deploy.sh <env>`. Shared UAT databases are deploy
 9. Record the deployment (and the composition) in `deploy.DeploymentHistory`, and keep its archive in the `dwh-uat-deployments` volume.
 
 Recovery means applying that rollback script (`rollback-uatN`, `rollback-rc`, which need human confirmation), not restoring a backup. Details: [deployment-runbook.md](deployment-runbook.md) and [ADR 0003](adr/0003-rollback-scripts-not-backups.md).
+
+A UAT database restored from production (by the DBA team, for recent data) is not a recovery. `restored-uatN` checks that the copy equals a production release, adopts it, and redeploys the composition kept in the archive ([ADR 0008](adr/0008-uat-restored-from-production.md)).
 
 ## 8. Security
 

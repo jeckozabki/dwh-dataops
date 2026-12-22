@@ -216,6 +216,8 @@ Nothing needs to be saved: the composition is in the deployment archive.
 
 For UAT 1, the target is `DwhDemo` on the UAT server: name the server explicitly, because production's database has the same name.
 
+In the demo there is no DBA team: `make demo-dba-restore ENV=uat2` plays it, with a backup of RC as production's.
+
 **After the hand-over**
 3. Run **`restored-uat2`** (develop pipeline). Set `PRODUCTION_RELEASE=vX.Y.Z` if production was not at the newest release tag when the backup was taken. The job:
    - checks its access, and that the copy equals the release exactly;
@@ -237,4 +239,5 @@ A job variable needs a job that has not run yet: use a newer develop pipeline, o
 **Good to know**
 - Deployments from before the restore can no longer be rolled back. The redeployment can: it returns to the production release, and the composition is pending again.
 - UAT's source database is not restored with it. If it is older than production's data, a rerun replaces the facts of its window with the older source's. Ask for the source as well if the test depends on it. The smoke tests skip the reconciliation of batches that were loaded in production.
+- The database then shows production's deployment and ETL batch history, followed by UAT's new entries. UAT's earlier history is in the archive only.
 - Other users from production stay in the database without a matching login. They have no access, and the drift check ignores users.
