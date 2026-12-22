@@ -17,8 +17,19 @@ Commands:
   same-composition <state.json> <composition.json>
                                       exit 0 if the composition equals the one deployed (same
                                       base commit and the same features at the same commits)
-  ensure-users                        create the dedicated logins' users in the warehouse
-                                      database, if those logins exist (after a baseline)
+  current-composition <state.json> <archive dir>
+                                      JSON of the composition the next one starts from: the one
+                                      deployed, or the one pending after a restore from
+                                      production; exit 1 if the database was restored and not
+                                      yet registered (scripts/uat-restored.sh)
+  last-composition <archive dir>      JSON {ref, composition} of the newest applied deployment in
+                                      the archive: what the database held before a restore
+  is-owner                            exit 0 if the login is db_owner in the warehouse database
+  close-restored-batches              mark Failed the ETL batches that were running when the
+                                      backup was taken; exit 1 if a batch is running here
+  ensure-users                        create or re-map the dedicated logins' users in the
+                                      warehouse database, if those logins exist (after a
+                                      baseline or a restore)
   fingerprint                         row count + content checksum of each warehouse table
                                       (batch and load-time columns left out); JSON
   totals                              reconciliation totals of the warehouse; JSON
@@ -310,7 +321,15 @@ def ensure_users() -> list[str]:
         if mapped and mapped[0][0] == "dbo":
             done.append(f"{login}: database owner")
             continue
-        statements = [] if mapped else [f"CREATE USER [{login}] FOR LOGIN [{login}];"]
+        statements = []
+        if not mapped:
+            # A database restored from another instance has the user with that instance's SID.
+            orphan = _rows("SELECT USER_ID(?)", (login,), database=_warehouse())[0][0] is not None
+            statements = [
+                f"ALTER USER [{login}] WITH LOGIN = [{login}];"
+                if orphan
+                else f"CREATE USER [{login}] FOR LOGIN [{login}];"
+            ]
         statements += [f"ALTER ROLE [{role}] ADD MEMBER [{login}];" for role in roles]
         conn = _connect(_warehouse())
         try:
@@ -321,6 +340,70 @@ def ensure_users() -> list[str]:
             conn.close()
         done.append(f"{login}: user, {', '.join(roles)}")
     return done
+
+
+# Shared UAT databases restored from production (docs/deployment-runbook.md, ADR 0008) ----------
+def last_composition(archive: Path) -> dict[str, Any]:
+    """The newest applied deployment of an environment's archive, and the composition it left
+    (or left pending). The restore replaced the history in the database, not the archive."""
+    for path in sorted(archive.glob("2*/deployment.json"), reverse=True):  # refs start with a time
+        m: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+        if m.get("schema_applied"):
+            comp = m.get("composition") or m.get("pending_composition")
+            return {"ref": m["ref"], "composition": comp}
+    return {"ref": None, "composition": None}
+
+
+def current_composition(current: dict[str, Any], archive: Path) -> dict[str, Any]:
+    """The composition the next one starts from ({} for none)."""
+    if current.get("composition"):
+        found: dict[str, Any] = current["composition"]
+        return found
+    if current.get("database_exists") and not current.get("history"):
+        last = last_composition(archive)
+        if last["ref"]:
+            raise SystemExit(
+                f"ERROR: the database has no deployment history, but the archive's latest "
+                f"deployment is {last['ref']}: it was restored. Run restored-uatN "
+                "(scripts/uat-restored.sh) first."
+            )
+    manifest = archive / str(current.get("ref")) / "deployment.json"
+    if current.get("history") and manifest.exists():
+        pending = json.loads(manifest.read_text(encoding="utf-8")).get("pending_composition")
+        return pending or {}
+    return {}
+
+
+def is_owner() -> bool:
+    return bool(_rows("SELECT IS_ROLEMEMBER('db_owner')", database=_warehouse())[0][0])
+
+
+def close_restored_batches() -> list[int]:
+    """A backup taken during a load holds a Running batch that nobody will ever end here, and it
+    blocks every new one. create_date (server time) is when the database was restored: only
+    batches started before it are closed, never one that is really running on this instance."""
+    rows = _rows(
+        "SELECT b.BatchId, CASE WHEN b.StartedAtUtc < DATEADD(MINUTE, "
+        "DATEDIFF(MINUTE, GETDATE(), GETUTCDATE()), d.create_date) THEN 1 ELSE 0 END "
+        "FROM etl.Batch AS b CROSS JOIN sys.databases AS d "
+        "WHERE b.Status = 'Running' AND d.name = DB_NAME()",
+        database=_warehouse(),
+    )
+    here = [int(r[0]) for r in rows if not r[1]]
+    if here:
+        raise SystemExit(f"ERROR: ETL batch {here[0]} is running in {_warehouse()}: wait for it")
+    conn = _connect(_warehouse())
+    try:
+        cur = conn.cursor()
+        for r in rows:
+            cur.execute(
+                "EXEC etl.usp_EndBatch @BatchId = ?, @Status = 'Failed', @ErrorMessage = ?",
+                (r[0], "Running when the backup was taken; closed after the restore"),
+            )
+        cur.close()
+    finally:
+        conn.close()
+    return [int(r[0]) for r in rows]
 
 
 def signoff_evidence(env: str, branch: str, sha: str) -> dict[str, Any]:
@@ -518,6 +601,16 @@ def main(argv: list[str]) -> int:
         evidence = signoff_evidence(args[0], args[1], args[2])
         print(json.dumps(evidence, default=str, indent=2))
         return 1 if evidence["reasons"] else 0
+    elif cmd == "current-composition":
+        current = json.loads(Path(args[0]).read_text(encoding="utf-8"))
+        print(json.dumps(current_composition(current, Path(args[1])), indent=2))
+    elif cmd == "last-composition":
+        print(json.dumps(last_composition(Path(args[0])), indent=2))
+    elif cmd == "is-owner":
+        return 0 if is_owner() else 1
+    elif cmd == "close-restored-batches":
+        for batch in close_restored_batches():
+            print(f"batch {batch}: was running when the backup was taken; marked Failed")
     elif cmd == "ensure-users":
         for line in ensure_users():
             print(line)

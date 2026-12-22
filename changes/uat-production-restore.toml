@@ -1,0 +1,4 @@
+feature = "feature/uat-production-restore"
+title = "UAT database restored from production rejoins the process"
+target_release = "0.5"
+notes = "After the DBA team restores a shared UAT database from production, the restored-uatN job adopts the production release and redeploys the features that were under test; other UAT jobs refuse until then (ADR 0008)."

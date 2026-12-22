@@ -41,7 +41,7 @@
     <p class="intro">What the process has to handle, as the team works today.</p>
     <div class="grid c4">
       <div class="card"><span class="tag">Parallel work</span><p>Several features are developed at once, and some change the same tables and views.</p></div>
-      <div class="card"><span class="tag">Shared UAT</span><p>UAT 1 and UAT 2 are shared by many features and are never restored: restores take too long, and would wipe other features' test state.</p></div>
+      <div class="card"><span class="tag">Shared UAT</span><p>UAT 1 and UAT 2 are shared by many features and are never restored between features: restores take too long, and would wipe other features' test state.</p></div>
       <div class="card"><span class="tag">Other teams' dates</span><p>A feature can be accepted but must wait for a release date agreed with an upstream or downstream team.</p></div>
       <div class="card"><span class="tag">Release risk</span><p>The release scripts must be tested as they will run in production, with an ETL batch, before anyone signs off.</p></div>
     </div>
@@ -186,8 +186,8 @@
         <tbody>
           <tr><td>dev</td><td class="mono">sqlserver-dev / DwhDemo</td><td>Developer publishes</td><td>Rebuilt at will</td></tr>
           <tr><td>test / CI</td><td class="mono">sqlserver-test, CI service</td><td>Every pipeline: deterministic fixtures</td><td>Created and removed per run</td></tr>
-          <tr><td>UAT 1</td><td class="mono">sqlserver-uat / DwhDemo</td><td>Compositions: develop + features under test</td><td>Long-lived, never restored</td></tr>
-          <tr><td>UAT 2</td><td class="mono">sqlserver-uat / DwhDemo_UAT2</td><td>Compositions: develop + features under test</td><td>Long-lived, never restored</td></tr>
+          <tr><td>UAT 1</td><td class="mono">sqlserver-uat / DwhDemo</td><td>Compositions: develop + features under test</td><td>Long-lived; restored only from production, by the DBA team</td></tr>
+          <tr><td>UAT 2</td><td class="mono">sqlserver-uat / DwhDemo_UAT2</td><td>Compositions: develop + features under test</td><td>Long-lived; restored only from production, by the DBA team</td></tr>
           <tr><td>RC</td><td class="mono">sqlserver-rc / DwhDemo</td><td>Release candidates only</td><td>Long-lived, at the production version</td></tr>
         </tbody>
       </table>

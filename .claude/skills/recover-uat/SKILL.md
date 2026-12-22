@@ -5,7 +5,7 @@ description: Recover a shared UAT database (UAT 1, UAT 2) or RC after a bad depl
 
 # Recovering UAT and RC
 
-Recovery applies **the failed deployment's own rollback script**, generated and archived when it was deployed. There are no backups, and UAT and RC are never restored (ADR 0003, ADR 0007, runbook §3–§4). Nothing is ever rolled back automatically.
+Recovery applies **the failed deployment's own rollback script**, generated and archived when it was deployed. There are no backups, and UAT and RC are never restored to recover (a restore of UAT from production is a data refresh: runbook §10) (ADR 0003, ADR 0007, runbook §3–§4). Nothing is ever rolled back automatically.
 
 | Environment | Database | Rollback job | `CONFIRM_DATABASE` | `ENV=` |
 |---|---|---|---|---|

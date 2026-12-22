@@ -110,6 +110,8 @@ SCRATCH_DATABASES = (
     "DwhDemoBaselineTest",
     "DwhDemoComposeTest",
     "DwhDemoRcTest",
+    "DwhDemoRestoreTest",
+    "DwhDemoProductionTest",
 )
 
 

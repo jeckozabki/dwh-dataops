@@ -5,7 +5,7 @@ description: Take a feature branch into a shared UAT database (UAT 1 or UAT 2) -
 
 # Deploying a feature to shared UAT
 
-UAT 1 (`sqlserver-uat`/`DwhDemo`) and UAT 2 (`sqlserver-uat`/`DwhDemo_UAT2`) are shared and never restored. A UAT database is **always deployed as a composition**: `develop` plus each feature under test at a recorded commit, merged and built as one dacpac (`scripts/compose-uat.sh`, runbook §2). One feature's dacpac alone is never deployed. The jobs run on the local runner as `dwh_deployer` / `dwh_etl`.
+UAT 1 (`sqlserver-uat`/`DwhDemo`) and UAT 2 (`sqlserver-uat`/`DwhDemo_UAT2`) are shared and never restored between features. A UAT database is **always deployed as a composition**: `develop` plus each feature under test at a recorded commit, merged and built as one dacpac (`scripts/compose-uat.sh`, runbook §2). One feature's dacpac alone is never deployed. The jobs run on the local runner as `dwh_deployer` / `dwh_etl`.
 
 **Approval gates.** Ask the user before each one, naming the action and its target, and wait for an explicit yes:
 1. Pushing the branch (and opening the MR into `develop`).
@@ -42,7 +42,10 @@ UAT 1 (`sqlserver-uat`/`DwhDemo`) and UAT 2 (`sqlserver-uat`/`DwhDemo_UAT2`) are
 - **`remove-from-uatN`** (feature pipeline): the feature leaves the composition; its objects are dropped. Data loss blocks it (exit 4).
 - **A held feature** (accepted, waiting for another team's date): it stays signed off and in UAT, unmerged; its record says why (`held_reason`, a dated dependency).
 
+- **`restored-uatN`** (develop pipeline): after the DBA team restored the database from production (runbook §10). It adopts the production release and redeploys the previous composition. Same approval gate; needs the DBA script `deploy/dba/uat-post-restore.sql` first. Job variable `PRODUCTION_RELEASE=vX.Y.Z` if production was not at the newest release tag. Then `etl-uatN`.
+
 ## If something fails
+- **"it was restored":** the database came back from production. Stop, tell the user, and use `restored-uatN`; never `--adopt`.
 - **Drift:** someone changed UAT by hand. Show `drift-check.xml` and the role-permission lines. Do not deploy over it.
 - **Smoke tests failed after publish:** the new composition is live, the history row is `Failed` with `SchemaApplied=1`. Move to the `recover-uat` skill.
 - Never run `make compose-uat ... DEPLOY=1` (host break-glass, as SA) unless the user asks for break-glass explicitly.

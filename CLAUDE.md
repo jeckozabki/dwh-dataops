@@ -44,7 +44,7 @@ change `DacVersion` (the release cut does).
 
 ## Key design decisions
 - Environments (scripts/lib.sh): UAT 1 `sqlserver-uat`/`DwhDemo` (history name `uat`), UAT 2
-  `sqlserver-uat`/`DwhDemo_UAT2`, RC `sqlserver-rc`/`DwhDemo`, all long-lived and never restored.
+  `sqlserver-uat`/`DwhDemo_UAT2`, RC `sqlserver-rc`/`DwhDemo`, all long-lived. RC is never restored; a UAT database only by the DBA team, on request, from production.
   RC gets only release candidates (`scripts/rc.sh`, one package built once per rc tag, promoted
   unchanged by the final tag) and must be at the production version before a candidate.
 - CI uses deterministic AdventureWorks-shaped fixtures (stub source project + seed data);
@@ -67,7 +67,11 @@ change `DacVersion` (the release cut does).
 - Shared UAT (UAT 1 `DwhDemo`, UAT 2 `DwhDemo_UAT2`) is deployed only as a composition
   (develop + features at recorded commits, `scripts/compose-uat.sh`), never one feature's
   dacpac. Feature pipelines: `deploy-uatN`, `remove-from-uatN`, `etl-uatN` and the blocking
-  `uat-signoff`; develop: `refresh-uatN`, `etl-uatN`, `rollback-uatN`.
+  `uat-signoff`; develop: `refresh-uatN`, `etl-uatN`, `restored-uatN`, `rollback-uatN`.
+- After a production restore of a UAT database (ADR 0008, runbook §10): the DBA team runs
+  `deploy/dba/uat-post-restore.sql`, then the develop job `restored-uatN` (`scripts/uat-restored.sh`)
+  adopts the release and redeploys the composition kept in the archive. Never restore one yourself,
+  and never use `--adopt` directly for this: it would lose the composition.
 - UAT ops: manual jobs on the local runner (container,
   docker executor, tag `uat-local`, protected refs only). All other jobs run on a second
   registration in the same container (`register-ci`: untagged, any ref, no UAT network or archive);

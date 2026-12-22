@@ -1,6 +1,6 @@
 # 0007: Release branches, shared UAT compositions and a release-candidate database
 
-**Status.** Accepted (2026-12-21) with brief §9, and implemented in M11–M16. It amends ADRs 0004 and 0005.
+**Status.** Accepted (2026-12-21) with brief §9, and implemented in M11–M16. It amends ADRs 0004 and 0005. Amended by [ADR 0008](0008-uat-restored-from-production.md): a UAT database may be restored from production by the DBA team, on request.
 
 **Context.** The demo used `main` + `develop`, with one UAT database that was deployed from `develop` after the merge. The team works differently:
 

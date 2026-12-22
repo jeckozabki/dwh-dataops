@@ -32,7 +32,7 @@ flowchart LR
 - `main` is frozen at v0.3.1.
 
 **Shared UAT:**
-- UAT 1 and UAT 2 are never restored.
+- UAT 1 and UAT 2 are never restored to clean them up or to recover. The DBA team restores one from production when we ask for recent data; `restored-uatN` then brings its features back ([runbook §10](deployment-runbook.md#10-uat-restored-from-production)).
 - Each one holds a **composition**: `develop` plus every feature under test, each at a recorded commit, built and deployed together.
 
 ## Definition of done: a feature
@@ -82,7 +82,8 @@ flowchart LR
 | Long-held branches that drift until the release cut. | **Check + rule.** The overlap report includes held branches. The rule is to rebase a held branch whenever develop changes an object it overlaps. `release-readiness` lists held features on every develop pipeline. |
 | Deploying one feature's dacpac to a shared UAT database, which removes or reverts the other features under test. | **Check.** There is no job that deploys a single feature to UAT. `deploy-uatN` always builds the whole composition (`compose-uat.sh`). |
 | Accepting a feature that only works because another unmerged feature is in the same UAT database. | **Check + rule.** The feature's own pipeline builds and tests it alone, on develop (`integration`). The overlap report shows which features share objects. The rule: accept dependent features in order, and declare the dependency in the record. |
-| Restoring a shared UAT database to clean it up, which discards every other feature's test state. | **Rule + mechanism.** UAT is never restored. `remove-from-uatN` takes one feature out, and `refresh-uatN` brings in the new develop. |
+| Restoring a shared UAT database to clean it up, which discards every other feature's test state. | **Rule + mechanism.** UAT is never restored for that. `remove-from-uatN` takes one feature out, and `refresh-uatN` brings in the new develop. |
+| Deploying to a UAT database after a restore from production as if nothing had happened: the features under test silently disappear. | **Check.** Every composition job refuses a restored database until `restored-uatN` has run, which redeploys the composition kept in the archive (`test_uat_restored.py`). |
 | Merging a feature that isn't ready, then reverting it on the release branch. The merge back then reverts it on develop too. | **Check + rule.** A record targeted at a later release fails the release cut check while it's merged. `merge-back-check` reports a feature drop (`Dropped-Feature:` trailer) that reached develop, and tells you to undo it there. |
 | Release fixes never merged back into develop. | **Check.** `merge-back-check` on develop and release pipelines lists release commits missing from develop. |
 | Rebasing the release branch so that its merge request into develop can be merged, which rewrites the tagged commits. | **Mechanism.** `release/*` can't be force-pushed. The merge back goes through `chore/merge-back-X.Y`: develop plus a merge of the release branch (release-process §6). |

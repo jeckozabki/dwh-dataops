@@ -93,6 +93,8 @@ json.dump({
     # A shared UAT database returns to the composition it had before the rolled-back deployment;
     # without it the next compose-uat.sh would start from develop alone.
     "composition": src.get("previous_composition"),
+    # Back to a database restored from production: its composition is waiting again.
+    "pending_composition": src.get("previous_pending_composition"),
 }, open(sys.argv[1], "w"), indent=2)
 PY
 id="$(dtool record "$dir/deployment.json")"

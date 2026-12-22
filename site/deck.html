@@ -21,7 +21,7 @@
   <h2>What the process has to handle</h2>
   <div class="grid c2">
     <div class="card"><h3>Features in parallel</h3><p>Several at once, some on the same tables and views.</p></div>
-    <div class="card"><h3>Shared UAT, never restored</h3><p>UAT 1 and UAT 2 hold many features at once. A restore takes too long and wipes everyone's test state.</p></div>
+    <div class="card"><h3>Shared UAT, no clean-up restores</h3><p>UAT 1 and UAT 2 hold many features at once. A restore takes too long and wipes everyone's test state.</p></div>
     <div class="card"><h3>Other teams set some dates</h3><p>A feature can be accepted and still have to wait for an upstream or downstream team.</p></div>
     <div class="card"><h3>Release scripts tested late</h3><p>The release must be tested as it will run in production, with an ETL batch, before sign-off.</p></div>
   </div>

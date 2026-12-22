@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat feature-records change-set overlap release-cut-check release-cut merge-back-check site demo-preflight demo-status deploy-history uat-logins rc-logins runner-up runner-register runner-register-ci runner-status runner-down uat-archive
+.PHONY: help bootstrap check-tools lint-py test-unit env up down restart ps logs samples db-check db-connect source-stub check-source-stub build publish-dev report-dev check-idempotent etl etl-status lint-sql test test-db test-env-down deploy-uat compose-uat rollback-uat uat-restored feature-records change-set overlap release-cut-check release-cut merge-back-check site demo-preflight demo-status deploy-history uat-logins rc-logins runner-up runner-register runner-register-ci runner-status runner-down uat-archive
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -151,6 +151,9 @@ compose-uat: ## Build a shared-UAT composition: ENV=uat1|uat2, FEATURE=feature/x
 
 rollback-uat: ## Break-glass: apply a rollback script from the host (normally a pipeline job): ENV=.. REF=<ref>
 	@./scripts/rollback.sh $(ENV) $(REF) --confirm
+
+uat-restored: ## Break-glass: after the DBA team's restore, adopt the production release and redeploy the composition (normally the restored-uatN job): ENV=.. RELEASE=vX.Y.Z
+	@./scripts/uat-restored.sh $(ENV) $(if $(RELEASE),--release $(RELEASE)) $(DEPLOY_ARGS)
 
 deploy-history: ## Show the deployment history of an environment: ENV=uat1|uat2|rc (default uat1)
 	@./scripts/deploy-history.sh $(ENV)
