@@ -47,6 +47,7 @@ git push origin v0.4.0-rc.1            # approval: starts the candidate pipeline
 The tag pipeline runs the full validation, then `release-package`:
 - builds the package once: the dacpacs, plus `forward.sql`, `deploy-report.xml`, `classification.json`, `rollback.sql`, `rollback-discards.json`, `release.json` and `SHA256SUMS`;
 - compares against the previous release: the highest final tag below 0.4.0 by semver, on any branch;
+- takes the previous release's dacpacs from its package in the registry (the files production runs, and RC holds), not from a rebuild of its tag: a rebuild has the same schema but other bytes, and `rc-deploy` compares checksums. Only a release without a package is built from its tag;
 - refuses a tag that doesn't match `DacVersion`;
 - uploads the package to the project's package registry as `DwhDemo/0.4.0-rc.1`.
 
