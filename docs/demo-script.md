@@ -2,7 +2,7 @@
 
 The live demonstration of the phase 2 process (brief §9, §14; ADR 0007). Every act runs on GitLab and the local runner, and the evidence table at the end links each act to its jobs. The phase 1 demo (feature → UAT → failure → rollback → fix → release v0.3.1) and its evidence are in [demo-v0.3.1.md](demo-v0.3.1.md).
 
-**Audience:** the team (how to work) and management (what is controlled, and the evidence). The short version is the overview site and deck, published from `site/` on GitLab Pages.
+**Audience:** the team (how to work) and management (what is controlled, and the evidence). The short versions are published from `site/` on GitLab Pages: the operating guide shows the dev team what each database held after each act, and the deck gives management and architects the evidence, limits and decisions.
 
 **Recording:** one person plays every role; each act names the role. Every push, merge, tag and job is an approval. For the recording, approval is given once for the whole run (blanket approval). Nothing is deployed to production.
 

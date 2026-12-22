@@ -304,7 +304,7 @@ See [deployment-runbook.md](deployment-runbook.md). In short:
 | test | `integration` | A throwaway SQL Server **service container**, then `scripts/run-db-suites.sh`: fixture databases, then the integration, DQ, smoke and deploy suites. This is the same script `make test` runs locally. |
 | package | `release-package` | Release candidate tags: the release package against the previous release (by semver), uploaded to the package registry. |
 | package | `release-promote` | Final tags: the accepted candidate's package, verified and unchanged. |
-| package | `pages` | develop: the overview site and deck (`site/`, `make site`) on GitLab Pages. Who can open it is set in Settings > Pages (private projects: members only by default). |
+| package | `pages` | develop: the operating guide for the dev team and the proposal deck for management and architects (`site/`, `make site`) on GitLab Pages. When a job, its variables or a demo act changes, update them too: the diagrams are inline SVG in the HTML files. Who can open it is set in Settings > Pages (private projects: members only by default). |
 | package | `release-readiness`, `merge-back-check` | develop (and release branches): what a cut now would contain; release fixes missing from develop. Informational. |
 | uat, signoff | `deploy-uatN`, `remove-from-uatN`, `refresh-uatN`, `etl-uatN`, `restored-uatN`, `rollback-uatN`, `uat-signoff` | Local runner, manual (runbook §2; `restored-uatN`: §10). |
 | rc | `rc-deploy`, `rc-verify`, `rc-rehearse`, `rc-signoff`, `rollback-rc` | Local runner, manual, release candidate tags ([release-process.md](release-process.md)). |

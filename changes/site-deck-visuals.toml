@@ -1,0 +1,4 @@
+feature = "feature/site-deck-visuals"
+title = "Operating guide for the dev team, proposal deck for management and architects"
+target_release = "0.5"
+notes = "The site becomes an operating guide: job finder, system map, deployment steps, what to do when a job is red, release, restore, and the demo as the state of each database. The deck becomes a proposal: gaps, design, trade-offs, evidence, limits, adoption steps and the decisions needed."

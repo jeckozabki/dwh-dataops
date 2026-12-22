@@ -3,189 +3,420 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DWH DataOps: the release process (deck)</title>
+<title>DWH DataOps: proposal for approval (deck)</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="deck">
+<svg class="defs" aria-hidden="true"><defs><marker id="ah" class="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker><marker id="ah-acc" class="ah-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker><marker id="ah-stop" class="ah-stop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs></svg>
 <div class="progress" id="progress"></div>
 
 <section class="slide">
-  <div class="kicker">DWH DataOps</div>
-  <h1>Parallel features, shared UAT, and releases that ship exactly what was tested</h1>
-  <p class="lead">The team's branching model and release process, built into a working SQL Server data warehouse and its pipelines.</p>
-  <p class="muted small">← → or space to move · P to print or save as PDF · <a href="index.html">overview page</a></p>
+  <div class="kicker">Proposal for review and approval</div>
+  <h1>Warehouse releases that are tested as they will run, and can be undone</h1>
+  <p class="lead">A proposal to change how we test features together, release the data warehouse and recover from mistakes. It is built and demonstrated end to end on sample data.</p>
+  <p class="muted small">← → or space to move · N for speaker notes · P to print or save as PDF · for the dev team: <a href="index.html">operating guide</a></p>
+  <aside class="notes">The audience decides whether the team may adopt this. The dev team has its own operating guide, so this deck stays on why, what, evidence and limits.</aside>
 </section>
 
 <section class="slide">
-  <div class="kicker">Why</div>
-  <h2>What the process has to handle</h2>
-  <div class="grid c2">
-    <div class="card"><h3>Features in parallel</h3><p>Several at once, some on the same tables and views.</p></div>
-    <div class="card"><h3>Shared UAT, no clean-up restores</h3><p>UAT 1 and UAT 2 hold many features at once. A restore takes too long and wipes everyone's test state.</p></div>
-    <div class="card"><h3>Other teams set some dates</h3><p>A feature can be accepted and still have to wait for an upstream or downstream team.</p></div>
-    <div class="card"><h3>Release scripts tested late</h3><p>The release must be tested as it will run in production, with an ETL batch, before sign-off.</p></div>
+  <div class="kicker">Summary</div>
+  <h2>What we ask you to approve</h2>
+  <div class="grid c3 big">
+    <div class="card"><span class="tag">The problem</span><p>Features tested together can silently undo each other, and the release that ships is not exactly the one that was tested.</p></div>
+    <div class="card"><span class="tag">The proposal</span><p>Test all features as one build, ship the tested package unchanged, and prepare and rehearse an undo for every release.</p></div>
+    <div class="card"><span class="tag">The evidence</span><p>A release and a hotfix through real pipelines. Two planted defects and one real tooling defect were stopped before release.</p></div>
   </div>
+  <div class="ask"><b>Decision:</b> adopt the process in four steps, starting with the pipeline checks. Each step is useful alone, and is reviewed before the next.</div>
+  <aside class="notes">Release 0.4.0 and hotfix 0.4.1. The last slide lists the individual decisions.</aside>
 </section>
 
 <section class="slide">
-  <div class="kicker">The flow</div>
-  <h2>One long-lived branch: develop</h2>
-  <div class="flow">
-    <div class="lane">
-      <div class="lane-name">Feature</div>
-      <ol class="steps">
-        <li><b>Branch + record</b>target release, dependencies</li>
-        <li><b>Pipeline</b>tests, overlaps</li>
-        <li class="env"><b>UAT 1 or 2</b>composition</li>
-        <li class="gate"><b>Sign-off</b>bound to the commit</li>
-        <li class="gate"><b>Merge</b>or held</li>
-      </ol>
-    </div>
-    <div class="lane">
-      <div class="lane-name">Release</div>
-      <ol class="steps">
-        <li class="gate"><b>Cut</b>release/X.Y</li>
-        <li><b>Candidate</b>package built once</li>
-        <li class="env"><b>RC</b>deploy, verify, rehearse</li>
-        <li class="gate"><b>Release</b>package promoted</li>
-        <li><b>Merge back</b></li>
-      </ol>
-    </div>
+  <div class="kicker">Why change</div>
+  <h2>Five gaps in today's process</h2>
+  <div class="gaps">
+    <div><b>Shared UAT</b><span>One feature's deployment can remove another feature that is still being tested.</span><em>Every feature tested as one build</em></div>
+    <div><b>Acceptance</b><span>The code that is merged may differ from the code the business accepted.</span><em>Sign-off tied to the exact version</em></div>
+    <div><b>Overlaps</b><span>Developers changing the same table find out by talking, or too late.</span><em>Reported on every push</em></div>
+    <div><b>Release</b><span>The package is rebuilt after testing, and tested from an unknown starting point.</span><em>Built once, tested from production's version</em></div>
+    <div><b>Recovery</b><span>The undo has never been run on production-like data.</span><em>Rehearsed before every release</em></div>
   </div>
-  <p class="muted" style="margin-top:1.2rem">Outlined steps are gates. Hotfixes branch from the release tag and go through RC the same way.</p>
+  <aside class="notes">Summarised from the review in ADR 0007, which lists fifteen gaps. Left: the gap. Right: what the proposal does about it.</aside>
 </section>
 
 <section class="slide">
-  <div class="kicker">Parallel work</div>
-  <h2>Overlaps are found by the pipeline, not in UAT</h2>
-  <ul class="points">
-    <li>Every feature carries a small record: target release, dependencies on other teams (with dates), notes for testers.</li>
-    <li>Every push computes the <b>change set</b>: objects changed, what depends on them, what they read.</li>
-    <li>The <b>overlap report</b> compares it with every other open branch, and names the shared objects: in the merge request, and again when a feature is deployed into a UAT database.</li>
-    <li>Features never change the version: only the release cut does. A check warns if one does.</li>
-  </ul>
+  <div class="kicker">The biggest change</div>
+  <h2>Shared UAT stops losing features</h2>
+  <figure><svg class="fig " viewBox="0 0 1040 350" role="img" aria-label="Today, deploying feature B&#x27;s package removes feature A from the shared database. Proposed: develop, A and B are built and deployed as one.">
+  <rect class="area stop-a" x="10" y="10" width="500" height="330" rx="12"/>
+  <text class="t area-t" x="24" y="31" text-anchor="start">Today: one feature&#x27;s package at a time</text>
+  <rect class="area ok-a" x="530" y="10" width="500" height="330" rx="12"/>
+  <text class="t area-t" x="544" y="31" text-anchor="start">Proposed: everything under test, as one</text>
+  <rect class="b " x="30" y="55" width="150" height="56" rx="8"/>
+  <text class="t" x="105" y="79" text-anchor="middle">UAT holds</text>
+  <text class="s" x="105" y="96" text-anchor="middle">develop + A</text>
+  <rect class="b " x="30" y="200" width="150" height="56" rx="8"/>
+  <text class="t" x="105" y="224" text-anchor="middle">Deploy B</text>
+  <text class="s" x="105" y="241" text-anchor="middle">B&#x27;s package only</text>
+  <rect class="b stop" x="320" y="120" width="165" height="80" rx="8"/>
+  <text class="t" x="402.5" y="147.5" text-anchor="middle">UAT now holds</text>
+  <text class="s" x="402.5" y="164.5" text-anchor="middle">develop + B</text>
+  <text class="s" x="402.5" y="181.5" text-anchor="middle">A is gone</text>
+  <polyline class="l " points="180,83 250,83 250,145 320,145" marker-end="url(#ah)"/>
+  <polyline class="l stop" points="180,228 250,228 250,178 320,178" marker-end="url(#ah-stop)"/>
+  <text class="s" x="260" y="300" text-anchor="middle">A&#x27;s testers find out later</text>
+  <rect class="b " x="550" y="50" width="130" height="48" rx="8"/>
+  <text class="t" x="615" y="78.5" text-anchor="middle">develop</text>
+  <rect class="b " x="550" y="125" width="130" height="48" rx="8"/>
+  <text class="t" x="615" y="145" text-anchor="middle">Feature A</text>
+  <text class="s" x="615" y="162" text-anchor="middle">same commit</text>
+  <rect class="b " x="550" y="200" width="130" height="48" rx="8"/>
+  <text class="t" x="615" y="220" text-anchor="middle">Feature B</text>
+  <text class="s" x="615" y="237" text-anchor="middle">new</text>
+  <rect class="b gate" x="730" y="115" width="110" height="68" rx="8"/>
+  <text class="t" x="785" y="145" text-anchor="middle">One build</text>
+  <text class="s" x="785" y="162" text-anchor="middle">conflict? stop</text>
+  <rect class="b env" x="880" y="115" width="135" height="68" rx="8"/>
+  <text class="t" x="947.5" y="145" text-anchor="middle">UAT holds</text>
+  <text class="s" x="947.5" y="162" text-anchor="middle">develop + A + B</text>
+  <polyline class="l " points="680,74 705,74 705,135 730,135" marker-end="url(#ah)"/>
+  <polyline class="l " points="680,149 730,149" marker-end="url(#ah)"/>
+  <polyline class="l " points="680,224 705,224 705,163 730,163" marker-end="url(#ah)"/>
+  <polyline class="l acc" points="840,149 880,149" marker-end="url(#ah-acc)"/>
+  <text class="s" x="780" y="300" text-anchor="middle">A conflict stops before the database is touched</text>
+</svg><figcaption>A database package describes the whole database. Deploying one feature's package therefore removes everything it does not know about.</figcaption></figure>
+  <aside class="notes">This is the core idea. Everything under test is merged and built as one, with each feature at a recorded version. The team calls it a composition.</aside>
 </section>
 
 <section class="slide">
-  <div class="kicker">Shared UAT</div>
-  <h2>A UAT database holds a composition, not one feature</h2>
-  <div class="grid c3">
-    <div class="card"><h3>Join</h3><p>A deployment adds this commit of the feature; the other features stay where they are.</p></div>
-    <div class="card"><h3>Conflict stops</h3><p>Features that can't be merged or built together stop the deployment, which names the feature.</p></div>
-    <div class="card"><h3>Remove, refresh</h3><p>A rejected feature can be taken out; a new develop comes in and merged features drop out.</p></div>
-  </div>
-  <p class="lead" style="margin-top:1.2rem">Every deployment has its own rollback script, and the archive records what each database holds. When the DBA team restores one from production for recent data, its features are redeployed from that record.</p>
-</section>
-
-<section class="slide">
-  <div class="kicker">Acceptance</div>
-  <h2>A sign-off counts only for the commit that is merged</h2>
-  <ul class="points">
-    <li>The tester's sign-off records the commit, and needs it deployed with a successful ETL batch after it.</li>
-    <li>Merge requests need a green pipeline, and the sign-off job is part of it.</li>
-    <li>Branches must be rebased before merging, and a rebase is a new commit: deploy and sign off again.</li>
-    <li><b>Held features</b> stay signed off and in UAT, unmerged, until the other team's date. The release cut lists them.</li>
-  </ul>
+  <div class="kicker">The process</div>
+  <h2>Automatic checks between a few human decisions</h2>
+  <figure><svg class="fig " viewBox="0 0 1040 330" role="img" aria-label="Feature path: tests, shared UAT, business sign-off, merge. Release path: candidate, release database, sign-off, production by a person.">
+  <text class="t area-t" x="12" y="30" text-anchor="start">Every feature</text>
+  <rect class="b " x="12" y="45" width="150" height="72" rx="8"/>
+  <text class="t" x="87" y="77" text-anchor="middle">Develop</text>
+  <text class="s" x="87" y="94" text-anchor="middle">branch + record</text>
+  <rect class="b " x="212" y="45" width="160" height="72" rx="8"/>
+  <text class="t" x="292" y="77" text-anchor="middle">Automatic checks</text>
+  <text class="s" x="292" y="94" text-anchor="middle">tests, overlaps</text>
+  <polyline class="l " points="162,81 212,81" marker-end="url(#ah)"/>
+  <rect class="b env" x="422" y="45" width="165" height="72" rx="8"/>
+  <text class="t" x="504.5" y="77" text-anchor="middle">Shared UAT</text>
+  <text class="s" x="504.5" y="94" text-anchor="middle">full data load</text>
+  <polyline class="l " points="372,81 422,81" marker-end="url(#ah)"/>
+  <rect class="b gate" x="637" y="45" width="180" height="72" rx="8"/>
+  <text class="t" x="727" y="77" text-anchor="middle">Business sign-off</text>
+  <text class="s" x="727" y="94" text-anchor="middle">for this exact commit</text>
+  <polyline class="l " points="587,81 637,81" marker-end="url(#ah)"/>
+  <rect class="b gate" x="867" y="45" width="160" height="72" rx="8"/>
+  <text class="t" x="947" y="77" text-anchor="middle">Merge</text>
+  <text class="s" x="947" y="94" text-anchor="middle">or hold for a date</text>
+  <polyline class="l " points="817,81 867,81" marker-end="url(#ah)"/>
+  <polyline class="l acc" points="932,117 932,152 87,152 87,200" marker-end="url(#ah-acc)"/>
+  <text class="s lab" x="510" y="145" text-anchor="middle">accepted features only</text>
+  <text class="t area-t" x="150" y="185" text-anchor="start">Every release</text>
+  <rect class="b gate" x="12" y="200" width="150" height="72" rx="8"/>
+  <text class="t" x="87" y="232" text-anchor="middle">Cut</text>
+  <text class="s" x="87" y="249" text-anchor="middle">release branch</text>
+  <rect class="b " x="212" y="200" width="160" height="72" rx="8"/>
+  <text class="t" x="292" y="232" text-anchor="middle">Build once</text>
+  <text class="s" x="292" y="249" text-anchor="middle">package + rollback</text>
+  <polyline class="l " points="162,236 212,236" marker-end="url(#ah)"/>
+  <rect class="b env" x="422" y="200" width="175" height="72" rx="8"/>
+  <text class="t" x="509.5" y="232" text-anchor="middle">Release database</text>
+  <text class="s" x="509.5" y="249" text-anchor="middle">deploy, load, undo, redo</text>
+  <polyline class="l " points="372,236 422,236" marker-end="url(#ah)"/>
+  <rect class="b gate" x="647" y="200" width="175" height="72" rx="8"/>
+  <text class="t" x="734.5" y="232" text-anchor="middle">Release sign-off</text>
+  <text class="s" x="734.5" y="249" text-anchor="middle">all checks passed</text>
+  <polyline class="l " points="597,236 647,236" marker-end="url(#ah)"/>
+  <rect class="b off" x="872" y="200" width="155" height="72" rx="8"/>
+  <text class="t" x="949.5" y="232" text-anchor="middle">Production</text>
+  <text class="s" x="949.5" y="249" text-anchor="middle">same package, by hand</text>
+  <polyline class="l " points="822,236 872,236" marker-end="url(#ah)"/>
+  <rect class="b gate" x="12" y="298" width="22" height="16" rx="4"/>
+  <text class="s" x="42" y="311" text-anchor="start">a person decides</text>
+  <rect class="b env" x="180" y="298" width="22" height="16" rx="4"/>
+  <text class="s" x="210" y="311" text-anchor="start">a shared database</text>
+</svg><figcaption>Merging and releasing are separate decisions: an accepted feature can wait for another team's date without blocking a release.</figcaption></figure>
+  <aside class="notes">Outlined boxes are decided by a person. A hotfix takes the same release path.</aside>
 </section>
 
 <section class="slide">
   <div class="kicker">Release</div>
-  <h2>Cut, candidate, RC</h2>
-  <div class="grid c4">
-    <div class="card"><h3>Cut</h3><p>Fails if a merged feature targets a later release. Sets the version and writes the release notes.</p></div>
-    <div class="card"><h3>rc-deploy</h3><p>RC must be at production's version, and get exactly the package's changes.</p></div>
-    <div class="card"><h3>rc-verify</h3><p>Full ETL, all DQ checks, an identical rerun, totals reconciled with the last release.</p></div>
-    <div class="card"><h3>rc-rehearse</h3><p>The rollback script is applied and checked, then the candidate deployed again.</p></div>
+  <h2>What ships is the package that was tested</h2>
+  <figure><svg class="fig " viewBox="0 0 1040 300" role="img" aria-label="The package is built once from the candidate. The release database gets it, loads data, undoes it and applies it again. The same files are then released.">
+  <rect class="b " x="10" y="90" width="170" height="84" rx="8"/>
+  <text class="t" x="95" y="128" text-anchor="middle">Candidate tag</text>
+  <text class="s" x="95" y="145" text-anchor="middle">v0.4.1-rc.2</text>
+  <rect class="b gate" x="235" y="90" width="180" height="84" rx="8"/>
+  <text class="t" x="325" y="119.5" text-anchor="middle">Package, built once</text>
+  <text class="s" x="325" y="136.5" text-anchor="middle">forward + rollback</text>
+  <text class="s" x="325" y="153.5" text-anchor="middle">script, checksums</text>
+  <polyline class="l " points="180,132 235,132" marker-end="url(#ah)"/>
+  <rect class="area " x="470" y="20" width="300" height="224" rx="12"/>
+  <text class="t area-t" x="484" y="41" text-anchor="start">Release database (RC)</text>
+  <text class="s" x="620" y="64" text-anchor="middle">starts at production&#x27;s version</text>
+  <rect class="b env" x="485" y="78" width="270" height="46" rx="8"/>
+  <text class="t" x="620" y="97" text-anchor="middle">1  Deploy</text>
+  <text class="s" x="620" y="114" text-anchor="middle">exactly these changes</text>
+  <rect class="b env" x="485" y="131" width="270" height="46" rx="8"/>
+  <text class="t" x="620" y="150" text-anchor="middle">2  Load twice</text>
+  <text class="s" x="620" y="167" text-anchor="middle">second run changes nothing</text>
+  <rect class="b env" x="485" y="184" width="270" height="46" rx="8"/>
+  <text class="t" x="620" y="203" text-anchor="middle">3  Undo and redo</text>
+  <text class="s" x="620" y="220" text-anchor="middle">rollback rehearsed</text>
+  <polyline class="l acc" points="415,132 470,132" marker-end="url(#ah-acc)"/>
+  <rect class="b gate" x="825" y="30" width="205" height="84" rx="8"/>
+  <text class="t" x="927.5" y="59.5" text-anchor="middle">Released package</text>
+  <text class="s" x="927.5" y="76.5" text-anchor="middle">same files,</text>
+  <text class="s" x="927.5" y="93.5" text-anchor="middle">checksums verified</text>
+  <rect class="b off" x="825" y="170" width="205" height="64" rx="8"/>
+  <text class="t" x="927.5" y="198" text-anchor="middle">Production</text>
+  <text class="s" x="927.5" y="215" text-anchor="middle">applied by a person</text>
+  <polyline class="l acc" points="770,72 825,72" marker-end="url(#ah-acc)"/>
+  <polyline class="l dash" points="927,114 927,170" marker-end="url(#ah)"/>
+  <polyline class="l stop" points="620,244 620,276 95,276 95,174" marker-end="url(#ah-stop)"/>
+  <text class="s lab" x="350" y="268" text-anchor="middle">a defect rejects the candidate: fix it, tag the next one</text>
+</svg><figcaption>The release database is kept at production's version, so the release script is tested from the same starting point as production.</figcaption></figure>
+  <aside class="notes">Built once on the candidate. The final release verifies checksums and publishes the same files. A person applies them in production.</aside>
+</section>
+
+<section class="slide">
+  <div class="kicker">Recovery</div>
+  <h2>A bad deployment was undone in 34 seconds</h2>
+  <div class="timeline" role="img" aria-label="Demo act 8: deployment 57 seconds, failed load 16 seconds, rollback 34 seconds, successful load 16 seconds">
+    <div style="flex:57"><b>57 s</b><span>Deploy to UAT</span></div>
+    <div class="stop" style="flex:22"><b>16 s</b><span>Load fails</span></div>
+    <div class="gate" style="flex:34"><b>34 s</b><span>Undo</span></div>
+    <div class="env" style="flex:22"><b>16 s</b><span>Load passes</span></div>
   </div>
-  <p class="lead" style="margin-top:1.2rem">A defect on RC rejects the candidate: roll it back, fix it on the release branch, tag the next candidate.</p>
-</section>
-
-<section class="slide">
-  <div class="kicker">Release</div>
-  <h2>Build once, promote: what ships is what was tested</h2>
-  <ul class="points">
-    <li>The package is built on the candidate tag and stored: dacpac, forward script, deploy report, classification, rollback script.</li>
-    <li>The final tag finds the accepted candidate on the same commit, verifies every checksum, and publishes the package with a record that it was not rebuilt.</li>
-    <li>Production is deployed by a person from that package, never by CI. An irreversible change is called out for the change board.</li>
-    <li>The release branch is merged back; a check lists fixes missing from develop.</li>
-  </ul>
-</section>
-
-<section class="slide">
-  <div class="kicker">When it goes wrong</div>
-  <h2>Recovery is a tested script, not a restore</h2>
+  <p class="muted small">Measured job times in the demo, on a small sample database. Expect longer on real volumes. Time to notice and decide is not included.</p>
   <div class="grid c3">
-    <div class="card"><h3>Rollback script</h3><p>Generated for every deployment, archived with its checksum, applied only after a typed confirmation.</p></div>
-    <div class="card stop"><h3>Irreversible: blocked</h3><p>Every change is classified. Data loss stops the deployment unless explicitly approved.</p></div>
-    <div class="card stop"><h3>Drift: refused</h3><p>Hand changes in UAT or RC stop the next deployment or rollback.</p></div>
+    <div class="card"><h3>An undo script every time</h3><p>Written before the deployment and archived. No database restore, so data loaded since is kept.</p></div>
+    <div class="card stop"><h3>Data loss is blocked</h3><p>A change that cannot be undone stops, unless someone explicitly approves it.</p></div>
+    <div class="card stop"><h3>Hand changes are detected</h3><p>If the database is not what we last deployed, deployment and undo both refuse.</p></div>
   </div>
+  <aside class="notes">An undo still discards data stored only in the objects the deployment added; the job lists them beforehand. After an undo, the load runs again.</aside>
 </section>
 
 <section class="slide">
-  <div class="kicker">For management</div>
-  <h2>Risks and their controls</h2>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Risk</th><th>Control</th></tr></thead>
-      <tbody>
-        <tr><td>Features collide on shared objects</td><td><span class="pill check">check</span> Overlap report on every push</td></tr>
-        <tr><td>One feature's deployment wipes another's tests</td><td><span class="pill check">check</span> Shared UAT is only deployed as a composition</td></tr>
-        <tr><td>Merged code is not what was accepted</td><td><span class="pill block">blocks</span> Sign-off bound to the commit</td></tr>
-        <tr><td>Released before a partner team is ready</td><td><span class="pill block">blocks</span> Release cut check</td></tr>
-        <tr><td>Release scripts untested against production's version</td><td><span class="pill block">blocks</span> RC at production version, exact changes</td></tr>
-        <tr><td>ETL fails or isn't repeatable on full data</td><td><span class="pill block">blocks</span> RC verification</td></tr>
-        <tr><td>Rollback fails when needed</td><td><span class="pill block">blocks</span> Rehearsed on RC before sign-off</td></tr>
-        <tr><td>Shipped package differs from the tested one</td><td><span class="pill block">blocks</span> Promotion with checksums</td></tr>
-        <tr><td>Data loss</td><td><span class="pill block">blocks</span> Irreversible changes stop without approval</td></tr>
-      </tbody>
-    </table>
-  </div>
+  <div class="kicker">Fresh data</div>
+  <h2>A UAT restore no longer loses the features under test</h2>
+  <ol class="path three">
+    <li><b>DBA team restores</b><span>On our request, from a production backup. The team never gets that power.</span><em>As today</em></li>
+    <li class="gate"><b>The copy is checked</b><span>It must equal the production release exactly. A difference means someone changed production by hand.</span><em>New</em></li>
+    <li class="env"><b>Features come back</b><span>Read from the deployment archive. Nothing needs saving first, even if the restore was a surprise.</span><em>New</em></li>
+  </ol>
+  <div class="ask warn"><b>Needs a decision:</b> production data in UAT. Masking is a question for the data owner and the DBA team; this process does not mask anything.</div>
+  <aside class="notes">Demonstrated on both UAT databases with a copy of the release database standing in for production, because the demo has no production and no DBA team.</aside>
 </section>
 
 <section class="slide">
-  <div class="kicker">Definition of done</div>
-  <h2>Done means a check passed</h2>
-  <div class="grid c2">
-    <div class="card"><h3>A feature</h3><ul>
-      <li>Green pipeline, overlaps reviewed</li>
-      <li>Reversible, or the irreversible step approved for later</li>
-      <li>In UAT, ETL ran, DQ passes</li>
-      <li>Signed off on the merged commit</li>
-      <li>Target release and dependencies recorded</li>
-    </ul></div>
-    <div class="card"><h3>A release</h3><ul>
-      <li>Cut check clean</li>
-      <li>RC deployed, verified, rolled back, deployed again</li>
-      <li>Candidate signed off</li>
-      <li>Package promoted, checksums match</li>
-      <li>Release notes; merged back</li>
-    </ul></div>
-  </div>
+  <div class="kicker">Architecture</div>
+  <h2>Only the protected runner can reach shared databases</h2>
+  <figure><svg class="fig " viewBox="0 0 1040 380" role="img" aria-label="Two runners with different powers: only the protected runner can reach the UAT and release databases, with separate limited logins. Production is outside the pipeline.">
+  <rect class="area " x="10" y="10" width="210" height="360" rx="12"/>
+  <text class="t area-t" x="24" y="31" text-anchor="start">GitLab</text>
+  <rect class="b " x="25" y="48" width="180" height="70" rx="8"/>
+  <text class="t" x="115" y="70.5" text-anchor="middle">Repository</text>
+  <text class="s" x="115" y="87.5" text-anchor="middle">schema as code,</text>
+  <text class="s" x="115" y="104.5" text-anchor="middle">feature records</text>
+  <rect class="b " x="25" y="140" width="180" height="70" rx="8"/>
+  <text class="t" x="115" y="171" text-anchor="middle">Pipelines</text>
+  <text class="s" x="115" y="188" text-anchor="middle">checks, manual jobs</text>
+  <rect class="b " x="25" y="232" width="180" height="70" rx="8"/>
+  <text class="t" x="115" y="263" text-anchor="middle">Package registry</text>
+  <text class="s" x="115" y="280" text-anchor="middle">one per candidate</text>
+  <rect class="area " x="285" y="10" width="215" height="150" rx="12"/>
+  <text class="t area-t" x="299" y="31" text-anchor="start">CI runner</text>
+  <rect class="b " x="300" y="48" width="185" height="95" rx="8"/>
+  <text class="t" x="392.5" y="83" text-anchor="middle">Any branch</text>
+  <text class="s" x="392.5" y="100" text-anchor="middle">throwaway SQL Server,</text>
+  <text class="s" x="392.5" y="117" text-anchor="middle">small fixed test data</text>
+  <rect class="area " x="285" y="190" width="215" height="180" rx="12"/>
+  <text class="t area-t" x="299" y="211" text-anchor="start">Protected runner</text>
+  <rect class="b gate" x="300" y="228" width="185" height="60" rx="8"/>
+  <text class="t" x="392.5" y="254" text-anchor="middle">Deploy login</text>
+  <text class="s" x="392.5" y="271" text-anchor="middle">owns the warehouse only</text>
+  <rect class="b gate" x="300" y="298" width="185" height="60" rx="8"/>
+  <text class="t" x="392.5" y="324" text-anchor="middle">ETL login</text>
+  <text class="s" x="392.5" y="341" text-anchor="middle">runs loads only</text>
+  <polyline class="l " points="220,85 285,85" marker-end="url(#ah)"/>
+  <polyline class="l acc" points="220,280 285,280" marker-end="url(#ah-acc)"/>
+  <rect class="area " x="565" y="190" width="300" height="180" rx="12"/>
+  <text class="t area-t" x="579" y="211" text-anchor="start">UAT and release servers</text>
+  <rect class="b env" x="580" y="228" width="130" height="60" rx="8"/>
+  <text class="t" x="645" y="254" text-anchor="middle">UAT 1</text>
+  <text class="s" x="645" y="271" text-anchor="middle">features</text>
+  <rect class="b env" x="720" y="228" width="130" height="60" rx="8"/>
+  <text class="t" x="785" y="254" text-anchor="middle">UAT 2</text>
+  <text class="s" x="785" y="271" text-anchor="middle">features</text>
+  <rect class="b env" x="580" y="298" width="270" height="60" rx="8"/>
+  <text class="t" x="715" y="324" text-anchor="middle">Release database</text>
+  <text class="s" x="715" y="341" text-anchor="middle">own server, own logins</text>
+  <polyline class="l acc" points="500,280 565,280" marker-end="url(#ah-acc)"/>
+  <polyline class="l stop dash" points="500,85 700,85 700,176"/>
+  <text class="s lab" x="600" y="76" text-anchor="middle">no network path</text>
+  <polyline class="l stop" points="690,176 710,196"/>
+  <polyline class="l stop" points="710,176 690,196"/>
+  <rect class="b " x="900" y="232" width="130" height="96" rx="8"/>
+  <text class="t" x="965" y="267.5" text-anchor="middle">Archive</text>
+  <text class="s" x="965" y="284.5" text-anchor="middle">contents, undo</text>
+  <text class="s" x="965" y="301.5" text-anchor="middle">scripts, sign-offs</text>
+  <polyline class="l " points="865,280 900,280" marker-end="url(#ah)"/>
+  <rect class="b off" x="800" y="30" width="230" height="80" rx="8"/>
+  <text class="t" x="915" y="57.5" text-anchor="middle">Production</text>
+  <text class="s" x="915" y="74.5" text-anchor="middle">outside the pipeline:</text>
+  <text class="s" x="915" y="91.5" text-anchor="middle">DBA team and change board</text>
+</svg><figcaption>Neither login is an administrator, and the UAT logins cannot reach the release database. Production is outside the pipeline.</figcaption></figure>
+  <aside class="notes">SQL Server 2022, a SQL Database Project, T-SQL load procedures with a Python runner, GitLab CI. In the demo, both runners are registrations in one container on one machine. A real set-up should separate them.</aside>
 </section>
 
 <section class="slide">
-  <div class="kicker">Recommendations</div>
-  <h2>What the team can adopt next</h2>
-  <ul class="points">
-    <li>Small, short-lived features; rebase whenever develop changes an object you overlap.</li>
-    <li>Review the overlap report in planning; put features on the same objects in the same UAT database.</li>
-    <li>Name owners for shared objects such as the product dimension.</li>
-    <li>A fixed release calendar, with a target release on every feature.</li>
-    <li>Contracts with downstream teams: additive changes first, removals in a later release.</li>
-    <li>Measure lead time, change failure rate, time to restore and RC defects per release; the data is already recorded.</li>
-  </ul>
+  <div class="kicker">Architecture</div>
+  <h2>Key decisions and what they cost</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>We chose</th><th>Instead of</th><th>Because</th><th>The cost</th></tr></thead>
+    <tbody>
+      <tr><td>All features under test in one build</td><td>A database per feature</td><td>Conflicts show early; works with the two UAT databases we have</td><td>Every deployment rebuilds; a conflict blocks the newcomer</td></tr>
+      <tr><td>Undo scripts</td><td>Backup before each deployment</td><td>Fast, keeps loaded data, no DBA needed</td><td>The archive becomes critical; approved data loss cannot be undone</td></tr>
+      <tr><td>Rebase, then sign off again</td><td>Merge what was accepted earlier</td><td>What is merged is what was accepted</td><td>Repeat testing when develop moves</td></tr>
+      <tr><td>A separate release database</td><td>Releasing from UAT</td><td>Tested from production's version, own logins</td><td>One more server to run</td></tr>
+      <tr><td>Hold an accepted feature unmerged</td><td>Merge it and switch it off</td><td>No hidden code, no reverts</td><td>Held branches need regular updates</td></tr>
+    </tbody></table></div>
+  <aside class="notes">Details and the other alternatives are in ADR 0003, 0005, 0007 and 0008.</aside>
+</section>
+
+<section class="slide">
+  <div class="kicker">Risk</div>
+  <h2>Main risks and what controls them</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Risk</th><th>Control</th><th>Strength</th></tr></thead>
+    <tbody>
+      <tr><td>Features undo each other in UAT</td><td>Always deployed together, as one build</td><td><span class="pill block">blocks</span></td></tr>
+      <tr><td>Merged code was not accepted</td><td>Sign-off valid for one exact version</td><td><span class="pill block">blocks</span></td></tr>
+      <tr><td>Released before a partner team is ready</td><td>Target release checked at the cut</td><td><span class="pill block">blocks</span></td></tr>
+      <tr><td>Release fails in production</td><td>Same package run, loaded and undone on the release database</td><td><span class="pill block">blocks</span></td></tr>
+      <tr><td>A change loses data</td><td>Classified before it runs; needs explicit approval</td><td><span class="pill block">blocks</span></td></tr>
+      <tr><td>Features change the same table</td><td>Overlap report on every push</td><td><span class="pill check">warns</span></td></tr>
+      <tr><td>Developer accepts their own work</td><td>Recorded and flagged</td><td><span class="pill rule">rule</span></td></tr>
+    </tbody></table></div>
+  <p class="muted small after"><b>blocks</b>: the pipeline stops · <b>warns</b>: people decide · <b>rule</b>: relies on discipline</p>
+  <aside class="notes">The last row is honest: the free GitLab tier cannot restrict who runs a job.</aside>
 </section>
 
 <section class="slide">
   <div class="kicker">Evidence</div>
-  <h2>The live demo</h2>
-  <p class="lead">Four features in parallel: one on the normal path, one overlapping it, one conflicting and removed, one held for another team. A failed UAT deployment recovered. Release 0.4.0 with a rejected first candidate, fixed on the release branch. Hotfix 0.4.1 through RC.</p>
-  <p>Every act is linked to its pipeline and jobs: <a href="@REPO_URL@/-/blob/develop/docs/demo-script.md">demo script and evidence</a>.</p>
-  <p class="muted small">Personal learning project on the public AdventureWorks sample. Built from <span class="mono">@COMMIT@</span>.</p>
+  <h2>The demo: each problem was stopped before release</h2>
+  <figure><svg class="fig " viewBox="0 0 1040 245" role="img" aria-label="Where the demo&#x27;s problems stopped: overlap at push, conflict at composition, truncation in the UAT load, non-repeatable load in the release checks. None reached a release.">
+  <rect class="b " x="12" y="30" width="176" height="68" rx="8"/>
+  <text class="t" x="100" y="60" text-anchor="middle">Push</text>
+  <text class="s" x="100" y="77" text-anchor="middle">overlap report</text>
+  <rect class="b " x="222" y="30" width="176" height="68" rx="8"/>
+  <text class="t" x="310" y="60" text-anchor="middle">Build for UAT</text>
+  <text class="s" x="310" y="77" text-anchor="middle">composition</text>
+  <polyline class="l " points="188,64 222,64" marker-end="url(#ah)"/>
+  <rect class="b env" x="432" y="30" width="176" height="68" rx="8"/>
+  <text class="t" x="520" y="60" text-anchor="middle">UAT data load</text>
+  <text class="s" x="520" y="77" text-anchor="middle">full sample data</text>
+  <polyline class="l " points="398,64 432,64" marker-end="url(#ah)"/>
+  <rect class="b env" x="642" y="30" width="176" height="68" rx="8"/>
+  <text class="t" x="730" y="60" text-anchor="middle">Release checks</text>
+  <text class="s" x="730" y="77" text-anchor="middle">repeat the load</text>
+  <polyline class="l " points="608,64 642,64" marker-end="url(#ah)"/>
+  <rect class="b gate" x="852" y="30" width="176" height="68" rx="8"/>
+  <text class="t" x="940" y="60" text-anchor="middle">Released</text>
+  <text class="s" x="940" y="77" text-anchor="middle">0.4.0 and 0.4.1</text>
+  <polyline class="l " points="818,64 852,64" marker-end="url(#ah)"/>
+  <polyline class="l stop" points="100,98 100,140" marker-end="url(#ah-stop)"/>
+  <rect class="b stop" x="12" y="140" width="176" height="92" rx="8"/>
+  <text class="t" x="100" y="173.5" text-anchor="middle">A and B share a table</text>
+  <text class="s" x="100" y="190.5" text-anchor="middle">overlap reported,</text>
+  <text class="s" x="100" y="207.5" text-anchor="middle">both owners know</text>
+  <polyline class="l stop" points="310,98 310,140" marker-end="url(#ah-stop)"/>
+  <rect class="b stop" x="222" y="140" width="176" height="92" rx="8"/>
+  <text class="t" x="310" y="173.5" text-anchor="middle">D contradicts A</text>
+  <text class="s" x="310" y="190.5" text-anchor="middle">stopped, UAT untouched</text>
+  <text class="s" x="310" y="207.5" text-anchor="middle">moved, then rejected</text>
+  <polyline class="l stop" points="520,98 520,140" marker-end="url(#ah-stop)"/>
+  <rect class="b stop" x="432" y="140" width="176" height="92" rx="8"/>
+  <text class="t" x="520" y="173.5" text-anchor="middle">E&#x27;s column too short</text>
+  <text class="s" x="520" y="190.5" text-anchor="middle">for real data: load fails</text>
+  <text class="s" x="520" y="207.5" text-anchor="middle">rolled back</text>
+  <polyline class="l stop" points="730,98 730,140" marker-end="url(#ah-stop)"/>
+  <rect class="b stop" x="642" y="140" width="176" height="92" rx="8"/>
+  <text class="t" x="730" y="173.5" text-anchor="middle">A changes on rerun</text>
+  <text class="s" x="730" y="190.5" text-anchor="middle">candidate 1 rejected</text>
+  <text class="s" x="730" y="207.5" text-anchor="middle">fixed in candidate 2</text>
+  <rect class="b env" x="852" y="140" width="176" height="92" rx="8"/>
+  <text class="t" x="940" y="173.5" text-anchor="middle">No known defect</text>
+  <text class="s" x="940" y="190.5" text-anchor="middle">from the demo</text>
+  <text class="s" x="940" y="207.5" text-anchor="middle">was released</text>
+  <polyline class="l acc" points="940,98 940,140" marker-end="url(#ah-acc)"/>
+</svg><figcaption>Four staged situations. Tests on small fixed data missed the last two, which is why UAT and the release database load full data. Every step links to its real job: <a href="@REPO_URL@/-/blob/develop/docs/demo-script.md">demo script and evidence</a>.</figcaption></figure>
+  <aside class="notes">C is not shown: accepted, then held for another team's date. Feature A had passed its sign-off in UAT; only the release check for repeat loads found its defect.</aside>
+</section>
+
+<section class="slide">
+  <div class="kicker">Evidence</div>
+  <h2>What the demo also taught us</h2>
+  <div class="grid c2 two big">
+    <div class="card"><span class="tag">Our own checks had defects</span><p>The first version of the repeat-load check would have missed A's defect. We found that while preparing, and fixed it before the run.</p></div>
+    <div class="card"><span class="tag">The release tooling had one too</span><p>The first hotfix candidate was refused although nothing was wrong with it. The gate stopped safely; the tool was fixed and the second candidate passed.</p></div>
+    <div class="card"><span class="tag">Small test data is not enough</span><p>Two defects passed every automatic test and appeared only on full sample data. UAT and the release database are needed.</p></div>
+    <div class="card"><span class="tag">Sign-off alone is not enough</span><p>One defect passed business acceptance. The technical release checks found it.</p></div>
+  </div>
+  <aside class="notes">Source: the Findings table in the demo script. The process was used to fix its own defects.</aside>
+</section>
+
+<section class="slide">
+  <div class="kicker">Limits</div>
+  <h2>What the demo does not prove</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Limit</th><th>What it means for adoption</th></tr></thead>
+    <tbody>
+      <tr><td>Small public sample data, one machine</td><td>Measure build, deployment and load times on real volumes first</td></tr>
+      <tr><td>One person played every role</td><td>Try the hand-overs with real testers, a release manager and DBAs</td></tr>
+      <tr><td>Production deployment was not demonstrated</td><td>Agree with the DBA team how they receive and apply the package</td></tr>
+      <tr><td>Anyone who can push a feature branch can reach the UAT passwords</td><td>Accept it, or run deployments from a separate, restricted project</td></tr>
+      <tr><td>The runner has administrator-level control of its machine</td><td>Use a dedicated, hardened machine</td></tr>
+      <tr><td>The overlap report misses tables used only in dynamic SQL</td><td>Such cases still surface in UAT or on the release database</td></tr>
+    </tbody></table></div>
+  <aside class="notes">Say these before someone asks. None blocks a pilot; the security rows need an answer before step 2.</aside>
+</section>
+
+<section class="slide">
+  <div class="kicker">Adoption</div>
+  <h2>Four steps, each useful alone</h2>
+  <ol class="path four">
+    <li><b>1. Checks</b><span>Build, tests, feature records and overlap report on every branch. No database changes.</span><em>Done when: every feature has a record and a report</em></li>
+    <li class="env"><b>2. One UAT database</b><span>Features deployed together, undo scripts, sign-off tied to the version.</span><em>Done when: an undo has been practised</em></li>
+    <li class="env"><b>3. Release database</b><span>Candidates, repeat load, rehearsed undo, same package released.</span><em>Done when: one real release has gone through</em></li>
+    <li class="gate"><b>4. Everything</b><span>Second UAT database, restores from production, hotfixes, measurements.</span><em>Done when: the old path is switched off</em></li>
+  </ol>
+  <p class="lead after">Proposed order, not a schedule. Effort and dates need an estimate against the real warehouse, and step 1 will give us the facts for it.</p>
+  <aside class="notes">No dates on purpose: the demo gives no basis for estimating the real warehouse. Offer to return with an estimate after step 1.</aside>
+</section>
+
+<section class="slide">
+  <div class="kicker">Decision</div>
+  <h2>What we need from you</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Please decide</th><th>Suggested owner</th><th>Needed before</th></tr></thead>
+    <tbody>
+      <tr><td><span class="box"></span> Approve step 1, the pipeline checks</td><td>Management</td><td>Start</td></tr>
+      <tr><td><span class="box"></span> Approve the design: one build for UAT, one package, undo scripts</td><td>Architects</td><td>Step 2</td></tr>
+      <tr><td><span class="box"></span> Protected runner, logins, and who may reach UAT</td><td>Architects, security</td><td>Step 2</td></tr>
+      <tr><td><span class="box"></span> Name the testers who accept features, and a release manager</td><td>Management</td><td>Step 2</td></tr>
+      <tr><td><span class="box"></span> A release database at production's version</td><td>Management, DBA team</td><td>Step 3</td></tr>
+      <tr><td><span class="box"></span> Production data in UAT: masked or not</td><td>Data owner, DBA team</td><td>Step 4</td></tr>
+    </tbody></table></div>
+  <p class="muted small after">Read more: <a href="@REPO_URL@/-/tree/develop/docs/adr">architecture decisions</a> · <a href="@REPO_URL@/-/blob/develop/docs/release-process.md">release process</a> · <a href="@REPO_URL@/-/blob/develop/docs/demo-script.md">evidence</a>. Personal learning project on public AdventureWorks data. Built from <span class="mono">@COMMIT@</span>.</p>
+  <aside class="notes">Aim to leave with the first row decided and an owner for each of the others.</aside>
 </section>
 
 <div class="bar">
-  <span>DWH DataOps · release process</span>
+  <span>DWH DataOps · proposal for approval</span>
   <span><button id="prev" aria-label="Previous slide">←</button> <span id="count"></span> <button id="next" aria-label="Next slide">→</button></span>
 </div>
 
@@ -205,6 +436,7 @@
     else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); show(i - 1); }
     else if (e.key === "Home") show(0);
     else if (e.key === "End") show(slides.length - 1);
+    else if (e.key === "n" || e.key === "N") document.body.classList.toggle("show-notes");
     else if (e.key === "p" || e.key === "P") window.print();
   });
   document.getElementById("next").addEventListener("click", function () { show(i + 1); });
