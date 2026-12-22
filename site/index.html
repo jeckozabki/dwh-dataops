@@ -3,20 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DWH DataOps: from feature to release</title>
+<title>DWH DataOps: operating guide</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<svg class="defs" aria-hidden="true"><defs><marker id="ah" class="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker><marker id="ah-acc" class="ah-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker><marker id="ah-stop" class="ah-stop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs></svg>
 <header class="top">
   <div class="wrap">
-    <div class="brand">DWH DataOps demonstrator</div>
+    <div class="brand">DWH DataOps: operating guide</div>
     <nav>
-      <a href="#process">Process</a>
-      <a href="#uat">Shared UAT</a>
+      <a href="#jobs">Find a job</a>
+      <a href="#map">Map</a>
+      <a href="#feature">Feature</a>
+      <a href="#deploy">Deployment</a>
+      <a href="#red">Red job</a>
       <a href="#release">Release</a>
-      <a href="#controls">Controls</a>
-      <a href="#done">Done</a>
-      <a href="#evidence">Evidence</a>
+      <a href="#restore">Restore</a>
+      <a href="#demo">Demo</a>
+      <a href="#reference">Reference</a>
       <a href="deck.html">Deck</a>
     </nav>
   </div>
@@ -25,200 +29,417 @@
 <main>
 <section class="hero">
   <div class="wrap">
-    <h1>Parallel database features, shared test environments, and releases that ship exactly what was tested.</h1>
-    <p class="lead">A working SQL Server 2022 data warehouse with the team's branching model and release process built in: every step is a pipeline job, and every risk the team has named is covered by a check, or by a stated rule where no check is possible.</p>
+    <h1>Run features, UAT and releases of the warehouse</h1>
+    <p class="lead">For the team that develops, deploys and operates it: which job to start, what it does to the database, and what to do when it stops.</p>
     <div class="actions">
-      <a class="button primary" href="deck.html">Open the deck</a>
-      <a class="button" href="@REPO_URL@/-/blob/develop/docs/ways-of-working.md">Ways of working</a>
-      <a class="button" href="@REPO_URL@/-/blob/develop/docs/demo-script.md">Demo script</a>
+      <a class="button primary" href="#jobs">Find a job</a>
+      <a class="button" href="#red">A job is red</a>
+      <a class="button" href="@REPO_URL@/-/pipelines">Pipelines</a>
+      <a class="button" href="@REPO_URL@/-/blob/develop/docs/deployment-runbook.md">Runbook</a>
     </div>
   </div>
 </section>
 
-<section class="block">
+<section class="block" id="jobs">
   <div class="wrap">
-    <h2>The problem</h2>
-    <p class="intro">What the process has to handle, as the team works today.</p>
-    <div class="grid c4">
-      <div class="card"><span class="tag">Parallel work</span><p>Several features are developed at once, and some change the same tables and views.</p></div>
-      <div class="card"><span class="tag">Shared UAT</span><p>UAT 1 and UAT 2 are shared by many features and are never restored between features: restores take too long, and would wipe other features' test state.</p></div>
-      <div class="card"><span class="tag">Other teams' dates</span><p>A feature can be accepted but must wait for a release date agreed with an upstream or downstream team.</p></div>
-      <div class="card"><span class="tag">Release risk</span><p>The release scripts must be tested as they will run in production, with an ETL batch, before anyone signs off.</p></div>
+    <h2>What do you want to do?</h2>
+    <p class="intro">UAT and RC jobs are manual. Starting one is the approval, and each database runs one job at a time. <code>N</code> is 1 or 2, for UAT 1 or UAT 2.</p>
+    <div class="table-wrap">
+      <table class="jobs">
+        <thead><tr><th>I want to…</th><th>Pipeline of</th><th>Job</th><th>Know before you start</th></tr></thead>
+        <tbody>
+          <tr class="group"><td colspan="4">Feature</td></tr>
+          <tr><td>Put my feature in UAT, or update it there</td><td class="mono">feature/*</td><td><code>deploy-uatN</code></td><td>The other features in that database stay at their commits.</td></tr>
+          <tr><td>Load data for testing</td><td class="mono">feature/*, develop</td><td><code>etl-uatN</code></td><td>Needed after every deployment, before a sign-off.</td></tr>
+          <tr><td>Accept a feature</td><td class="mono">feature/*</td><td><code>uat-signoff</code></td><td>The tester runs it. It counts for this commit only. Passes by itself if only documentation changed.</td></tr>
+          <tr><td>Take a feature out</td><td class="mono">feature/*</td><td><code>remove-from-uatN</code></td><td>Drops its objects. Data loss blocks it.</td></tr>
+          <tr class="group"><td colspan="4">Shared UAT</td></tr>
+          <tr><td>Bring the new develop in</td><td class="mono">develop</td><td><code>refresh-uatN</code></td><td>Merged features drop out of the list; their changes stay.</td></tr>
+          <tr><td>Undo the last deployment</td><td class="mono">develop</td><td><code>rollback-uatN</code></td><td>Set <code>ROLLBACK_REF</code> and <code>CONFIRM_DATABASE</code>. Undoes the whole deployment, so tell the other owners.</td></tr>
+          <tr><td>Reconnect a database restored from production</td><td class="mono">develop</td><td><code>restored-uatN</code></td><td>After the DBA team hands over. Set <code>PRODUCTION_RELEASE</code> if production was not at the newest release.</td></tr>
+          <tr class="group"><td colspan="4">Release</td></tr>
+          <tr><td>Test a candidate</td><td class="mono">vX.Y.Z-rc.N</td><td><code>rc-deploy</code> → <code>rc-verify</code> → <code>rc-rehearse</code> → <code>rc-signoff</code></td><td>In this order. <code>rc-rehearse</code> needs <code>CONFIRM_DATABASE=DwhDemo</code>.</td></tr>
+          <tr><td>Reject a candidate</td><td class="mono">vX.Y.Z-rc.N</td><td><code>rollback-rc</code></td><td>RC must be back at production's version before the next candidate.</td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </section>
 
-<section class="block" id="process">
+<section class="block" id="map">
   <div class="wrap">
-    <h2>The process at a glance</h2>
-    <p class="intro"><code>develop</code> is the only long-lived branch. Features and release branches are cut from it; hotfixes branch from a release tag. Outlined steps are gates: the pipeline does not continue past them without an approval.</p>
-    <div class="flow">
-      <div class="lane">
-        <div class="lane-name">Feature<span>one per change</span></div>
-        <ol class="steps">
-          <li><b>Branch + record</b><span class="mono">changes/&lt;slug&gt;.toml</span></li>
-          <li><b>Pipeline</b>tests, change set, overlap report</li>
-          <li class="env"><b>UAT 1 or 2</b><span class="mono">deploy-uatN</span></li>
-          <li><b>ETL + testing</b><span class="mono">etl-uatN</span></li>
-          <li class="gate"><b>Sign-off</b><span class="mono">uat-signoff</span></li>
-          <li class="gate"><b>Rebase + merge</b>into develop, or held</li>
-        </ol>
-      </div>
-      <div class="lane">
-        <div class="lane-name">Release<span>per version</span></div>
-        <ol class="steps">
-          <li class="gate"><b>Cut</b><span class="mono">release/X.Y</span></li>
-          <li><b>Candidate</b><span class="mono">vX.Y.Z-rc.N</span> package built once</li>
-          <li class="env"><b>RC</b>deploy, verify, rehearse</li>
-          <li class="gate"><b>RC sign-off</b><span class="mono">rc-signoff</span></li>
-          <li class="gate"><b>Release</b><span class="mono">vX.Y.Z</span> package promoted</li>
-          <li><b>Merge back</b>into develop</li>
-        </ol>
-      </div>
-      <div class="lane">
-        <div class="lane-name">Hotfix<span>after a release</span></div>
-        <ol class="steps">
-          <li><b>Branch</b>from <span class="mono">vX.Y.Z</span></li>
-          <li><b>MR</b>into <span class="mono">release/X.Y</span></li>
-          <li class="env"><b>RC</b>at the production version</li>
-          <li class="gate"><b>Release</b><span class="mono">vX.Y.Z+1</span></li>
-          <li><b>Merge back</b></li>
-        </ol>
-      </div>
+    <h2>Where everything runs</h2>
+    <figure><svg class="fig " viewBox="0 0 1040 430" role="img" aria-label="Branches start pipelines on GitLab. Ordinary jobs run on the CI runner, UAT and RC jobs on a separate runner that alone reaches the UAT and RC databases and the deployment archive.">
+  <rect class="area " x="10" y="10" width="215" height="410" rx="12"/>
+  <text class="t area-t" x="24" y="31" text-anchor="start">GitLab: what you push</text>
+  <rect class="b " x="25" y="45" width="185" height="60" rx="8"/>
+  <text class="t" x="117.5" y="71" text-anchor="middle">feature/*</text>
+  <text class="s" x="117.5" y="88" text-anchor="middle">one change + its record</text>
+  <rect class="b " x="25" y="120" width="185" height="60" rx="8"/>
+  <text class="t" x="117.5" y="146" text-anchor="middle">develop</text>
+  <text class="s" x="117.5" y="163" text-anchor="middle">accepted features only</text>
+  <rect class="b " x="25" y="195" width="185" height="60" rx="8"/>
+  <text class="t" x="117.5" y="221" text-anchor="middle">release/X.Y</text>
+  <text class="s" x="117.5" y="238" text-anchor="middle">fixes for one release</text>
+  <rect class="b " x="25" y="270" width="185" height="60" rx="8"/>
+  <text class="t" x="117.5" y="296" text-anchor="middle">tag vX.Y.Z-rc.N</text>
+  <text class="s" x="117.5" y="313" text-anchor="middle">a release candidate</text>
+  <rect class="b " x="25" y="345" width="185" height="60" rx="8"/>
+  <text class="t" x="117.5" y="371" text-anchor="middle">tag vX.Y.Z</text>
+  <text class="s" x="117.5" y="388" text-anchor="middle">the final release</text>
+  <rect class="area " x="290" y="10" width="230" height="175" rx="12"/>
+  <text class="t area-t" x="304" y="31" text-anchor="start">CI runner</text>
+  <rect class="b " x="305" y="45" width="200" height="60" rx="8"/>
+  <text class="t" x="405" y="71" text-anchor="middle">Tests and checks</text>
+  <text class="s" x="405" y="88" text-anchor="middle">lint, unit, integration</text>
+  <rect class="b " x="305" y="113" width="200" height="60" rx="8"/>
+  <text class="t" x="405" y="139" text-anchor="middle">Packages, Pages</text>
+  <text class="s" x="405" y="156" text-anchor="middle">built once per candidate</text>
+  <rect class="area " x="290" y="225" width="230" height="195" rx="12"/>
+  <text class="t area-t" x="304" y="246" text-anchor="start">UAT runner (protected)</text>
+  <rect class="b gate" x="305" y="262" width="200" height="66" rx="8"/>
+  <text class="t" x="405" y="282.5" text-anchor="middle">UAT jobs</text>
+  <text class="s" x="405" y="299.5" text-anchor="middle">deploy, refresh, etl,</text>
+  <text class="s" x="405" y="316.5" text-anchor="middle">sign-off, rollback</text>
+  <rect class="b gate" x="305" y="340" width="200" height="66" rx="8"/>
+  <text class="t" x="405" y="360.5" text-anchor="middle">RC jobs</text>
+  <text class="s" x="405" y="377.5" text-anchor="middle">deploy, verify,</text>
+  <text class="s" x="405" y="394.5" text-anchor="middle">rehearse, sign-off</text>
+  <polyline class="l " points="225,97 290,97" marker-end="url(#ah)"/>
+  <text class="s lab" x="257" y="88" text-anchor="middle">any ref</text>
+  <polyline class="l acc" points="225,322 290,322" marker-end="url(#ah-acc)"/>
+  <text class="s lab" x="257" y="313" text-anchor="middle">manual</text>
+  <rect class="area " x="600" y="10" width="200" height="175" rx="12"/>
+  <text class="t area-t" x="614" y="31" text-anchor="start">GitLab registry</text>
+  <rect class="b " x="615" y="60" width="170" height="90" rx="8"/>
+  <text class="t" x="700" y="92.5" text-anchor="middle">Release packages</text>
+  <text class="s" x="700" y="109.5" text-anchor="middle">forward + rollback</text>
+  <text class="s" x="700" y="126.5" text-anchor="middle">scripts, checksums</text>
+  <polyline class="l " points="520,143 600,105" marker-end="url(#ah)"/>
+  <text class="s lab" x="562" y="112" text-anchor="middle">uploads</text>
+  <rect class="b env" x="600" y="225" width="200" height="58" rx="8"/>
+  <text class="t" x="700" y="250" text-anchor="middle">UAT 1</text>
+  <text class="m" x="700" y="267" text-anchor="middle">DwhDemo</text>
+  <rect class="b env" x="600" y="293" width="200" height="58" rx="8"/>
+  <text class="t" x="700" y="318" text-anchor="middle">UAT 2</text>
+  <text class="m" x="700" y="335" text-anchor="middle">DwhDemo_UAT2</text>
+  <rect class="b env" x="600" y="361" width="200" height="58" rx="8"/>
+  <text class="t" x="700" y="386" text-anchor="middle">RC</text>
+  <text class="m" x="700" y="403" text-anchor="middle">DwhDemo, own server</text>
+  <polyline class="l acc" points="505,285 600,254" marker-end="url(#ah-acc)"/>
+  <polyline class="l acc" points="505,300 600,322" marker-end="url(#ah-acc)"/>
+  <polyline class="l acc" points="505,375 600,390" marker-end="url(#ah-acc)"/>
+  <polyline class="l dash" points="800,75 860,75" marker-end="url(#ah)"/>
+  <rect class="b off" x="860" y="40" width="170" height="60" rx="8"/>
+  <text class="t" x="945" y="66" text-anchor="middle">Production</text>
+  <text class="s" x="945" y="83" text-anchor="middle">deployed by a person</text>
+  <text class="s lab" x="945" y="120" text-anchor="middle">handed over, never by CI</text>
+  <rect class="area " x="860" y="225" width="170" height="194" rx="12"/>
+  <text class="t area-t" x="874" y="246" text-anchor="start">Archive volume</text>
+  <text class="s" x="945" y="275" text-anchor="middle">what each database</text>
+  <text class="s" x="945" y="294" text-anchor="middle">holds, rollback</text>
+  <text class="s" x="945" y="313" text-anchor="middle">scripts, sign-offs,</text>
+  <text class="s" x="945" y="332" text-anchor="middle">RC reports</text>
+  <polyline class="l " points="800,322 860,322" marker-end="url(#ah)"/>
+  <text class="s lab" x="830" y="313" text-anchor="middle">kept</text>
+</svg><figcaption>Ordinary jobs cannot reach UAT or RC. Only protected branches and tags reach the UAT runner. In this project both runners are registrations in one container on one machine.</figcaption></figure>
+  </div>
+</section>
+
+<section class="block" id="feature">
+  <div class="wrap">
+    <h2>A feature, from branch to merge</h2>
+    <ol class="path">
+      <li><b>Branch</b><span>from <code>develop</code>, with a record in <code>changes/<wbr>&lt;slug&gt;.toml</code></span><em>Developer</em></li>
+      <li><b>Push</b><span>read the overlap report: who else changes these objects?</span><em>Developer</em></li>
+      <li class="env"><b>Deploy</b><span><code>deploy-uatN</code>, in the same database as features you overlap</span><em>Developer</em></li>
+      <li class="env"><b>Load</b><span><code>etl-uatN</code>: all quality checks must pass</span><em>Developer</em></li>
+      <li class="gate"><b>Sign off</b><span><code>uat-signoff</code> after testing</span><em>Tester</em></li>
+      <li class="gate"><b>Merge</b><span>or hold it, if the target release is later</span><em>Maintainer</em></li>
+    </ol>
+    <div class="callout"><b>Did develop move?</b> Rebase before merging. A rebase makes a new commit, so deploy, load and sign off again.</div>
+    <h3 class="sub">Two features in one database</h3>
+    <p class="muted">A UAT database holds a <b>composition</b>: develop plus every feature under test, merged and built as one. This is why deploying your feature never removes someone else's.</p>
+    <div class="equation" role="img" aria-label="develop plus feature A plus feature B are built as one and deployed to UAT 1">
+      <span class="chip dev">develop</span><i>+</i><span class="chip a">A</span><i>+</i><span class="chip b">B</span><i>→</i><span class="eq-box">merge and build once</span><i>→</i><span class="eq-box env">UAT 1</span>
     </div>
   </div>
 </section>
 
-<section class="block" id="uat">
+<section class="block" id="deploy">
   <div class="wrap">
-    <h2>Shared UAT, one composition</h2>
-    <p class="intro">A shared UAT database always holds a <b>composition</b>: <code>develop</code> plus every feature under test, each at a recorded commit, merged and built as one. Deploying one feature never removes the others.</p>
-    <div class="grid c3">
-      <div class="card"><span class="tag">Join</span><h3>A feature is deployed</h3><p>It joins the composition, or replaces its own earlier commit. The other features stay at the commits already deployed.</p></div>
-      <div class="card"><span class="tag">Overlap</span><h3>Shared objects are reported</h3><p>Every push lists the objects a feature changes, what depends on them, and which other open branches touch the same ones.</p></div>
-      <div class="card stop"><span class="tag">Conflict</span><h3>Incompatible features stop</h3><p>If two features cannot be merged or built together, the deployment stops and names the feature. Rebase, coordinate, or use the other UAT database.</p></div>
-      <div class="card"><span class="tag">Merge</span><h3>Merged features drop out</h3><p>When develop moves, <code>refresh-uatN</code> brings it in; features merged into it leave the composition, and their changes stay, through develop.</p></div>
-      <div class="card"><span class="tag">Remove</span><h3>A rejected feature leaves</h3><p><code>remove-from-uatN</code> takes one feature out. Data loss blocks it.</p></div>
-      <div class="card warn"><span class="tag">Held</span><h3>Accepted, waiting for a date</h3><p>A held feature stays signed off and in UAT, unmerged. Its record names the other team and the agreed date, and the release cut lists it.</p></div>
-      <div class="card"><span class="tag">Restore</span><h3>Recent data from production</h3><p>The DBA team restores a UAT database on request. <code>restored-uatN</code> checks the copy against its release, then brings every feature back.</p></div>
+    <h2>What a deployment job does</h2>
+    <p class="intro">Every <code>deploy</code>, <code>remove</code>, <code>refresh</code> and <code>rc-deploy</code> job runs these steps. Steps 1 to 5 do not touch the database.</p>
+    <ol class="anatomy">
+      <li><b>Compose</b><span>Merge develop and the features, build once</span><small>Stops: conflict or build error (exit 5)</small></li>
+      <li><b>Check the target</b><span>Right server, right database</span><small>Stops: wrong target</small></li>
+      <li><b>Check for drift</b><span>Is the database what we last deployed?</span><small>Stops: someone changed it by hand</small></li>
+      <li><b>Classify</b><span>Would this change lose data?</span><small>Stops: irreversible (exit 4)</small></li>
+      <li><b>Write the rollback</b><span>The exact reverse script, archived</span></li>
+      <li class="live"><b>Publish</b><span>From here the database changes</span><small>Stops: SQL error</small></li>
+      <li class="live"><b>Verify and test</b><span>Equals the build? Smoke tests pass?</span><small>Fails with the new version live</small></li>
+      <li class="live"><b>Record</b><span>History, contents, archive</span></li>
+    </ol>
+    <p class="muted small">RC skips step 1: it gets the release package instead, and also stops if RC would get any change that the package does not list.</p>
+    <h3 class="sub">Before you start the job</h3>
+    <p>Build the composition without deploying it: <code>make compose-uat ENV=uat1 FEATURE=feature/123-x</code>. After a deployment, the job's artifacts hold <code>deploy.sql</code> (what changed), <code>rollback.sql</code> and <code>rollback-discards.json</code> (what an undo would lose).</p>
+  </div>
+</section>
+
+<section class="block" id="red">
+  <div class="wrap">
+    <h2>A job is red. Now what?</h2>
+    <figure><svg class="fig " viewBox="0 0 1040 400" role="img" aria-label="Decide between fixing the branch, rolling back and fixing forward after a red UAT job.">
+  <rect class="b stop" x="20" y="20" width="220" height="64" rx="8"/>
+  <text class="t" x="130" y="48" text-anchor="middle">A UAT job is red</text>
+  <text class="s" x="130" y="65" text-anchor="middle">read the last ==&gt; lines</text>
+  <rect class="b ask" x="320" y="20" width="250" height="64" rx="8"/>
+  <text class="t" x="445" y="48" text-anchor="middle">Was the new version published?</text>
+  <text class="s" x="445" y="65" text-anchor="middle">log: &#x27;publishing&#x27;, then &#x27;recorded&#x27;</text>
+  <polyline class="l " points="240,52 320,52" marker-end="url(#ah)"/>
+  <rect class="b env" x="700" y="20" width="320" height="64" rx="8"/>
+  <text class="t" x="860" y="48" text-anchor="middle">Database unchanged</text>
+  <text class="s" x="860" y="65" text-anchor="middle">exit 4, exit 5, drift, &#x27;it was restored&#x27;</text>
+  <polyline class="l " points="570,52 700,52" marker-end="url(#ah)"/>
+  <text class="s lab" x="635" y="43" text-anchor="middle">no</text>
+  <rect class="b gate" x="700" y="112" width="320" height="58" rx="8"/>
+  <text class="t" x="860" y="137" text-anchor="middle">Fix the cause, run the job again</text>
+  <text class="s" x="860" y="154" text-anchor="middle">see the table below</text>
+  <polyline class="l " points="860,84 860,112" marker-end="url(#ah)"/>
+  <rect class="b ask" x="320" y="140" width="250" height="64" rx="8"/>
+  <text class="t" x="445" y="168" text-anchor="middle">Is the fix small and quick?</text>
+  <text class="s" x="445" y="185" text-anchor="middle">or is there data you must keep?</text>
+  <polyline class="l " points="445,84 445,140" marker-end="url(#ah)"/>
+  <text class="s lab" x="463" y="117" text-anchor="middle">yes</text>
+  <rect class="b gate" x="20" y="250" width="330" height="64" rx="8"/>
+  <text class="t" x="185" y="278" text-anchor="middle">Fix forward</text>
+  <text class="s" x="185" y="295" text-anchor="middle">push the fix, deploy the feature again</text>
+  <rect class="b gate" x="530" y="250" width="330" height="64" rx="8"/>
+  <text class="t" x="695" y="278" text-anchor="middle">Roll back</text>
+  <text class="m" x="695" y="295" text-anchor="middle">rollback-uatN</text>
+  <polyline class="l " points="380,204 380,228 185,228 185,250" marker-end="url(#ah)"/>
+  <text class="s lab" x="285" y="221" text-anchor="middle">yes</text>
+  <polyline class="l " points="510,204 510,228 695,228 695,250" marker-end="url(#ah)"/>
+  <text class="s lab" x="600" y="221" text-anchor="middle">no</text>
+  <rect class="b env" x="270" y="345" width="340" height="46" rx="8"/>
+  <text class="t" x="440" y="372.5" text-anchor="middle">Then run etl-uatN again, and sign off again</text>
+  <polyline class="l " points="185,314 185,368 270,368" marker-end="url(#ah)"/>
+  <polyline class="l " points="695,314 695,368 610,368" marker-end="url(#ah)"/>
+</svg><figcaption>A failed <code>etl-uatN</code> also counts as "published": the version was already live when the load ran. A rollback does not undo loaded data, which is why the load runs again. <b>On RC there is no choice:</b> a defect rejects the candidate (<a href="#release">Release</a>).</figcaption></figure>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>The log says</th><th>Database</th><th>Do this</th></tr></thead>
+        <tbody>
+          <tr><td>exit 5, "conflicts with: feature/…"</td><td><span class="pill check">unchanged</span></td><td>Rebase, agree a merge order with that feature's owner, or use the other UAT database.</td></tr>
+          <tr><td>exit 4, irreversible</td><td><span class="pill check">unchanged</span></td><td>Split the change: add the new structure now, drop the old one in a later release. Or get approval, then set <code>DEPLOY_ARGS=--allow-irreversible</code>.</td></tr>
+          <tr><td>drift</td><td><span class="pill check">unchanged</span></td><td>Open <code>drift-check.xml</code>. Bring the hand change into the project, or revert it.</td></tr>
+          <tr><td>"it was restored"</td><td><span class="pill rule">production's copy</span></td><td>Run <code>restored-uatN</code> first. See <a href="#restore">Restore</a>.</td></tr>
+          <tr><td>publish failed</td><td><span class="pill rule">usually unchanged</span></td><td>Read <code>publish.log</code>, then run the job again: its drift check shows whether anything was applied.</td></tr>
+          <tr><td>smoke tests failed</td><td><span class="pill block">new version live</span></td><td>Roll back or fix forward.</td></tr>
+          <tr><td>ETL error or a failed quality check</td><td><span class="pill block">new version live</span></td><td>Roll back or fix forward, then <code>etl-uatN</code> again.</td></tr>
+          <tr><td><code>uat-signoff</code> refuses</td><td><span class="pill check">unchanged</span></td><td>This commit is not deployed, or no load succeeded after its deployment. Run <code>deploy-uatN</code> and <code>etl-uatN</code>.</td></tr>
+        </tbody>
+      </table>
     </div>
+    <p class="muted small after">Rollback variables: <code>ROLLBACK_REF</code> is in the deploy job's log and in <code>make deploy-history ENV=uat1</code>. <code>CONFIRM_DATABASE</code> is <code>DwhDemo</code>, or <code>DwhDemo_UAT2</code> for UAT 2. Only the latest deployment can be rolled back.</p>
   </div>
 </section>
 
 <section class="block" id="release">
   <div class="wrap">
-    <h2>A release candidate is tested as production will run it</h2>
-    <p class="intro">The release package is built <b>once</b>, on the candidate tag, and stored. RC is a long-lived database at the production version, so it runs the same forward script production will run.</p>
-    <div class="grid c4">
-      <div class="card"><span class="tag">rc-deploy</span><p>Refuses unless RC is at the previous release, without drift, and gets exactly the package's changes.</p></div>
-      <div class="card"><span class="tag">rc-verify</span><p>Full ETL batch, every data-quality check, a rerun that must change nothing, totals reconciled with the previous release.</p></div>
-      <div class="card"><span class="tag">rc-rehearse</span><p>Applies the package's rollback script, checks RC is back at the previous release, deploys the candidate again.</p></div>
-      <div class="card"><span class="tag">release-promote</span><p>The final tag publishes the accepted candidate's package unchanged, after verifying every checksum. Nothing is rebuilt.</p></div>
-    </div>
-    <p class="muted small" style="margin-top:1rem">Production is deployed by a person from the promoted package (forward script, rollback script, classification), never by CI.</p>
+    <h2>A release, from cut to merge back</h2>
+    <ol class="path">
+      <li class="gate"><b>Cut</b><span><code>make release-cut RELEASE=X.Y</code>, then push</span><em>Release manager</em></li>
+      <li><b>Candidate</b><span>tag <code>vX.Y.Z-rc.1</code>: the package is built once</span><em>Release manager</em></li>
+      <li class="env"><b>Test on RC</b><span>deploy, verify, rehearse the rollback</span><em>Release manager</em></li>
+      <li class="gate"><b>Sign off</b><span><code>rc-signoff</code></span><em>Release manager</em></li>
+      <li class="gate"><b>Release</b><span>tag <code>vX.Y.Z</code> on the same commit: the same package is published</span><em>Release manager</em></li>
+      <li><b>Merge back</b><span>through <code>chore/merge-back-X.Y</code></span><em>Release manager</em></li>
+    </ol>
+    <div class="callout"><b>A defect on RC?</b> Run <code>rollback-rc</code>, fix it by merge request into <code>release/X.Y</code>, tag the next candidate. Never fix RC by hand.</div>
+    <h3 class="sub">How 0.4.0 and 0.4.1 went in the demo</h3>
+    <figure><svg class="fig " viewBox="0 0 1040 300" role="img" aria-label="Demo releases: 0.4 is cut from develop, candidate 1 is rejected, candidate 2 becomes 0.4.0, the hotfix becomes 0.4.1, and each release is merged back into develop.">
+  <text class="t" x="12" y="54" text-anchor="start">develop</text>
+  <text class="t" x="12" y="154" text-anchor="start">release/0.4</text>
+  <text class="t" x="12" y="254" text-anchor="start">hotfix/106</text>
+  <polyline class="l thick" points="110,50 1025,50"/>
+  <polyline class="l thick acc2" points="230,150 960,150"/>
+  <polyline class="l acc" points="190,50 230,150" marker-end="url(#ah-acc)"/>
+  <text class="s lab" x="196" y="112" text-anchor="middle">cut</text>
+  <circle class="dot " cx="130" cy="50" r="7"/>
+  <text class="s" x="150" y="32" text-anchor="middle">A, B merged</text>
+  <circle class="dot " cx="300" cy="50" r="7"/>
+  <text class="s" x="300" y="32" text-anchor="middle">now 0.5.0</text>
+  <circle class="dot bad" cx="270" cy="150" r="7"/>
+  <text class="t" x="270" y="178" text-anchor="middle">rc.1</text>
+  <text class="s" x="270" y="195" text-anchor="middle">rejected</text>
+  <circle class="dot " cx="365" cy="150" r="7"/>
+  <text class="t" x="365" y="178" text-anchor="middle">fix</text>
+  <text class="s" x="365" y="195" text-anchor="middle">by MR</text>
+  <circle class="dot ok" cx="455" cy="150" r="7"/>
+  <text class="t" x="455" y="178" text-anchor="middle">rc.2</text>
+  <text class="s" x="455" y="195" text-anchor="middle">accepted</text>
+  <circle class="dot ok big" cx="545" cy="150" r="9"/>
+  <text class="t" x="545" y="178" text-anchor="middle">v0.4.0</text>
+  <text class="s" x="545" y="195" text-anchor="middle">released</text>
+  <circle class="dot bad" cx="720" cy="150" r="7"/>
+  <text class="t" x="720" y="178" text-anchor="middle">rc.1</text>
+  <text class="s" x="720" y="195" text-anchor="middle">refused</text>
+  <circle class="dot ok" cx="815" cy="150" r="7"/>
+  <text class="t" x="815" y="178" text-anchor="middle">rc.2</text>
+  <text class="s" x="815" y="195" text-anchor="middle">accepted</text>
+  <circle class="dot ok big" cx="915" cy="150" r="9"/>
+  <text class="t" x="915" y="178" text-anchor="middle">v0.4.1</text>
+  <text class="s" x="915" y="195" text-anchor="middle">released</text>
+  <polyline class="l " points="545,159 545,162"/>
+  <polyline class="l " points="565,150 600,250 640,250 675,150" marker-end="url(#ah)"/>
+  <circle class="dot " cx="620" cy="250" r="7"/>
+  <text class="s" x="620" y="278" text-anchor="middle">index added</text>
+  <polyline class="l acc" points="560,143 600,58" marker-end="url(#ah-acc)"/>
+  <text class="s lab" x="628" y="105" text-anchor="middle">merge back</text>
+  <polyline class="l acc" points="930,143 970,58" marker-end="url(#ah-acc)"/>
+  <text class="s lab" x="905" y="105" text-anchor="middle">merge back</text>
+</svg><figcaption>Candidate 0.4.0-rc.1 was rejected for a load that changed data on its second run. Candidate 0.4.1-rc.1 was refused because of a defect in our own release tooling, found and fixed in the demo.</figcaption></figure>
+    <p class="muted small">Production is deployed by a person from the released package, never by the pipeline. Commands for each step: <a href="@REPO_URL@/-/blob/develop/docs/release-process.md">release process</a>.</p>
   </div>
 </section>
 
-<section class="block" id="controls">
+<section class="block" id="restore">
   <div class="wrap">
-    <h2>Risks and controls</h2>
-    <p class="intro">Each risk has a check where one is possible. <span class="pill check">check</span> the pipeline enforces it; <span class="pill block">blocks</span> it stops the job; <span class="pill rule">rule</span> agreed and recorded, not enforced.</p>
+    <h2>UAT restored from production</h2>
+    <p class="intro">When you need recent data. Only the DBA team can restore. The features under test come back by themselves, because the archive remembers what the database held.</p>
+    <figure><svg class="fig " viewBox="0 0 1040 340" role="img" aria-label="Restore from production: the team asks, the DBA team restores and maps the users, then restored-uatN checks the copy and brings the features back, etl-uatN fills their columns.">
+  <rect class="area" x="10" y="10" width="1020" height="100" rx="12"/>
+  <text class="t area-t" x="24" y="64" text-anchor="start">Your team</text>
+  <rect class="area" x="10" y="120" width="1020" height="100" rx="12"/>
+  <text class="t area-t" x="24" y="174" text-anchor="start">DBA team</text>
+  <rect class="area" x="10" y="230" width="1020" height="100" rx="12"/>
+  <text class="t area-t" x="24" y="284" text-anchor="start">Pipeline</text>
+  <rect class="b " x="125" y="28" width="165" height="64" rx="8"/>
+  <text class="t" x="207.5" y="47.5" text-anchor="middle">Tell the owners</text>
+  <text class="s" x="207.5" y="64.5" text-anchor="middle">test data is lost,</text>
+  <text class="s" x="207.5" y="81.5" text-anchor="middle">code comes back</text>
+  <rect class="b " x="315" y="28" width="165" height="64" rx="8"/>
+  <text class="t" x="397.5" y="56" text-anchor="middle">Ask the DBA team</text>
+  <text class="s" x="397.5" y="73" text-anchor="middle">which database, when</text>
+  <polyline class="l " points="290,60 315,60" marker-end="url(#ah)"/>
+  <rect class="b env" x="315" y="138" width="165" height="64" rx="8"/>
+  <text class="t" x="397.5" y="166" text-anchor="middle">Restore</text>
+  <text class="s" x="397.5" y="183" text-anchor="middle">production backup</text>
+  <rect class="b " x="505" y="138" width="180" height="64" rx="8"/>
+  <text class="t" x="595" y="166" text-anchor="middle">uat-post-restore.sql</text>
+  <text class="s" x="595" y="183" text-anchor="middle">maps our two logins</text>
+  <polyline class="l " points="397,92 397,138" marker-end="url(#ah)"/>
+  <polyline class="l " points="480,170 505,170" marker-end="url(#ah)"/>
+  <rect class="b gate" x="505" y="248" width="180" height="64" rx="8"/>
+  <text class="t" x="595" y="267.5" text-anchor="middle">restored-uatN</text>
+  <text class="s" x="595" y="284.5" text-anchor="middle">is the copy exactly</text>
+  <text class="s" x="595" y="301.5" text-anchor="middle">the release?</text>
+  <polyline class="l " points="595,202 595,248" marker-end="url(#ah)"/>
+  <text class="s lab" x="587" y="231" text-anchor="end">hand-over</text>
+  <rect class="b env" x="715" y="248" width="150" height="64" rx="8"/>
+  <text class="t" x="790" y="276" text-anchor="middle">Features return</text>
+  <text class="s" x="790" y="293" text-anchor="middle">from the archive</text>
+  <rect class="b gate" x="890" y="248" width="130" height="64" rx="8"/>
+  <text class="t" x="955" y="276" text-anchor="middle">etl-uatN</text>
+  <text class="s" x="955" y="293" text-anchor="middle">fills new columns</text>
+  <polyline class="l " points="685,280 715,280" marker-end="url(#ah)"/>
+  <polyline class="l " points="865,280 890,280" marker-end="url(#ah)"/>
+  <rect class="b env" x="870" y="28" width="150" height="64" rx="8"/>
+  <text class="t" x="945" y="56" text-anchor="middle">Test again</text>
+  <text class="s" x="945" y="73" text-anchor="middle">on recent data</text>
+  <polyline class="l " points="955,248 955,92" marker-end="url(#ah)"/>
+  <rect class="b stop" x="640" y="28" width="190" height="64" rx="8"/>
+  <text class="t" x="735" y="47.5" text-anchor="middle">Raise it</text>
+  <text class="s" x="735" y="64.5" text-anchor="middle">production was changed</text>
+  <text class="s" x="735" y="81.5" text-anchor="middle">by hand</text>
+  <polyline class="l stop" points="640,248 640,226 735,226 735,92" marker-end="url(#ah-stop)"/>
+  <text class="s lab" x="745" y="120" text-anchor="start">no: nothing registered</text>
+</svg><figcaption>Start no job on that database between the request and the hand-over. The other UAT database keeps working.</figcaption></figure>
+    <p class="muted small">The text of the request, and what each stop means: <a href="@REPO_URL@/-/blob/develop/docs/deployment-runbook.md#10-uat-restored-from-production">runbook §10</a>.</p>
+  </div>
+</section>
+
+<section class="block" id="demo">
+  <div class="wrap">
+    <h2>The demo: what each database held</h2>
+    <p class="intro">Five small features and one hotfix went through the real pipelines on 21 and 22 December 2026. Read across to follow one database. Click a job to see its log (project members only).</p>
+    <div class="cast">
+      <span><span class="chip a">A</span> product line name: the normal path</span>
+      <span><span class="chip b">B</span> class name: overlaps A</span>
+      <span><span class="chip c">C</span> monthly sales view: held for another team</span>
+      <span><span class="chip d">D</span> product line, done differently: conflicts with A</span>
+      <span><span class="chip e">E</span> style name: fails on full data</span>
+    </div>
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>Risk</th><th>Control</th><th>Where</th></tr></thead>
+      <table class="states">
+        <thead><tr><th>Act</th><th>What happens</th><th>UAT 1</th><th>UAT 2</th><th>RC</th><th>See it</th></tr></thead>
         <tbody>
-          <tr><td>Two features change the same object unnoticed</td><td><span class="pill check">check</span> Change set and overlap report on every push, and again when deploying into a shared database</td><td class="mono">change-set, compose-uat.sh</td></tr>
-          <tr><td>One feature's deployment wipes another's test state</td><td><span class="pill check">check</span> Shared UAT is only ever deployed as a whole composition</td><td class="mono">deploy-uatN</td></tr>
-          <tr><td>A UAT restore from production drops the features under test</td><td><span class="pill block">blocks</span> UAT deployments refuse a restored database until it is registered; its features then come back from the archive</td><td class="mono">restored-uatN</td></tr>
-          <tr><td>The merged commit is not the accepted one</td><td><span class="pill block">blocks</span> Sign-off bound to the commit, required to merge; semi-linear merges force a rebase, which needs a new sign-off</td><td class="mono">uat-signoff</td></tr>
-          <tr><td>A feature ships before the partner team is ready</td><td><span class="pill block">blocks</span> Target release and dated dependencies in the feature record; the cut check fails on a merged feature for a later release</td><td class="mono">release-cut-check</td></tr>
-          <tr><td>Parallel features conflict on the version</td><td><span class="pill check">check</span> Only the release cut sets the version; features get a warning</td><td class="mono">version-check</td></tr>
-          <tr><td>The forward script was never tested against production's version</td><td><span class="pill block">blocks</span> RC must be at the previous release, and get exactly the package's changes</td><td class="mono">rc-deploy</td></tr>
-          <tr><td>The ETL breaks or is not repeatable on full data</td><td><span class="pill block">blocks</span> Full batch, all DQ checks, identical rerun, reconciled totals</td><td class="mono">rc-verify</td></tr>
-          <tr><td>The rollback does not work when needed</td><td><span class="pill block">blocks</span> A rollback script generated for every deployment, rehearsed on RC before sign-off</td><td class="mono">rc-rehearse, rc-signoff</td></tr>
-          <tr><td>What ships is not what was tested</td><td><span class="pill block">blocks</span> The final tag promotes the candidate's package after verifying its checksums</td><td class="mono">release-promote</td></tr>
-          <tr><td>Data loss from a schema change</td><td><span class="pill block">blocks</span> Every deployment is classified; an irreversible one stops unless explicitly approved</td><td class="mono">deploy.sh (exit 4)</td></tr>
-          <tr><td>Hand changes in UAT or RC</td><td><span class="pill block">blocks</span> Drift check against the archived current version before every deployment and rollback</td><td class="mono">deploy.sh, rollback.sh</td></tr>
-          <tr><td>Release fixes lost on develop</td><td><span class="pill check">check</span> Merge-back check on develop and release pipelines</td><td class="mono">merge-back-check</td></tr>
-          <tr><td>A developer signs off their own feature</td><td><span class="pill rule">rule</span> Recorded and flagged with a warning (GitLab Free cannot restrict who runs a job)</td><td class="mono">uat-signoff</td></tr>
-          <tr><td>Pipeline credentials too powerful</td><td><span class="pill check">check</span> No SA: dedicated deploy and ETL logins per instance; protected, masked variables; a locked runner</td><td class="mono">sql-logins.sh</td></tr>
+          <tr><td>2</td><td><b>A is deployed, loaded, signed off</b></td><td><span class="chip dev">develop</span> <span class="chip a">A</span></td><td><span class="chip dev">develop</span></td><td class="none">no database</td><td><a href="@REPO_URL@/-/jobs/19196787973">deploy</a> · <a href="@REPO_URL@/-/jobs/19196787977">load</a> · <a href="@REPO_URL@/-/jobs/19196787979">sign-off</a></td></tr>
+          <tr><td>3</td><td><b>B joins A.</b> The pipeline reports the table and the view they share</td><td><span class="chip dev">develop</span> <span class="chip a">A</span> <span class="chip b">B</span></td><td><span class="chip dev">develop</span> <span class="chip c">C</span></td><td class="none">no database</td><td><a href="@REPO_URL@/-/jobs/19196792564">overlap report</a> · <a href="@REPO_URL@/-/jobs/19196792568">deploy</a></td></tr>
+          <tr class="bad"><td>4</td><td><b>D conflicts with A.</b> UAT 1 refuses it before any change; it goes to UAT 2, is rejected and removed</td><td><span class="chip dev">develop</span> <span class="chip a">A</span> <span class="chip b">B</span></td><td><span class="chip dev">develop</span> <span class="chip c">C</span> <span class="chip d gone">D</span></td><td class="none">no database</td><td><a href="@REPO_URL@/-/jobs/19197274011">refused</a> · <a href="@REPO_URL@/-/jobs/19197274014">removed</a></td></tr>
+          <tr><td>5, 6</td><td><b>A merges, then B.</b> B must rebase first, and be deployed and signed off again</td><td><span class="chip dev">develop, with A and B</span></td><td><span class="chip dev">develop</span> <span class="chip c">C</span></td><td class="none">no database</td><td><a href="@REPO_URL@/-/jobs/19198036683">A drops out</a> · <a href="@REPO_URL@/-/jobs/19198444191">B signed off again</a></td></tr>
+          <tr><td>7</td><td><b>C is accepted, and held</b> for the reporting team's date</td><td><span class="chip dev">develop</span></td><td><span class="chip dev">develop</span> <span class="chip c">C held</span></td><td class="none">no database</td><td><a href="@REPO_URL@/-/jobs/19196794037">sign-off</a></td></tr>
+          <tr class="bad"><td>8</td><td><b>E breaks the load.</b> Deployed, load fails, rolled back, load passes</td><td><span class="chip dev">develop</span> <span class="chip e gone">E</span></td><td><span class="chip dev">develop</span> <span class="chip c">C</span></td><td class="none">no database</td><td><a href="@REPO_URL@/-/jobs/19198950205">failed load</a> · <a href="@REPO_URL@/-/jobs/19199476997">rollback</a></td></tr>
+          <tr class="bad"><td>9, 10</td><td><b>0.4 is cut, candidate 1 rejected.</b> A second load changes data</td><td><span class="chip dev">develop</span></td><td><span class="chip dev">develop</span> <span class="chip c">C</span></td><td><span class="chip rel gone">0.4.0-rc.1</span></td><td><a href="@REPO_URL@/-/jobs/19199538431">failed check</a> · <a href="@REPO_URL@/-/jobs/19199538435">rollback</a></td></tr>
+          <tr><td>11, 12</td><td><b>Candidate 2 passes and becomes 0.4.0</b></td><td><span class="chip dev">develop</span></td><td><span class="chip dev">develop</span> <span class="chip c">C</span></td><td><span class="chip rel">0.4.0</span></td><td><a href="@REPO_URL@/-/jobs/19200137814">verify</a> · <a href="@REPO_URL@/-/jobs/19200137815">rehearse</a></td></tr>
+          <tr><td>13</td><td><b>Hotfix 0.4.1</b>, an index, through the same RC checks</td><td><span class="chip dev">develop</span></td><td><span class="chip dev">develop</span> <span class="chip c">C</span></td><td><span class="chip rel">0.4.1</span></td><td><a href="@REPO_URL@/-/jobs/19201097527">verify</a> · <a href="@REPO_URL@/-/jobs/19201344338">promote</a></td></tr>
+          <tr><td>15</td><td><b>UAT 2 is restored from "production"</b> (a copy of RC). C is gone, then brought back</td><td><span class="chip dev">develop</span></td><td><span class="chip rel">0.4.1</span> → <span class="chip dev">develop</span> <span class="chip c">C</span></td><td><span class="chip rel">0.4.1</span></td><td><a href="@REPO_URL@/-/jobs/19229593299">restored-uat2</a> · <a href="@REPO_URL@/-/jobs/19229593301">load</a></td></tr>
         </tbody>
       </table>
     </div>
+    <p class="muted small after">A struck-through label was there and was taken out again. Acts 0, 1 and 14 are set-up, first pushes and wrap-up. Every act with all its evidence: <a href="@REPO_URL@/-/blob/develop/docs/demo-script.md">demo script</a>. Check the demo state yourself with <code>make demo-status</code>.</p>
   </div>
 </section>
 
-<section class="block" id="done">
+<section class="block" id="reference">
   <div class="wrap">
-    <h2>Definition of done</h2>
+    <h2>Reference</h2>
     <div class="grid c2">
-      <div class="card">
-        <span class="tag">A feature</span>
-        <ul>
-          <li>Pipeline green; overlap report reviewed</li>
-          <li>Reversible, or its irreversible step approved and moved to a later release</li>
-          <li>Deployed to UAT 1 or 2 in its composition; ETL ran; DQ passes</li>
-          <li>Signed off on the commit that is merged</li>
-          <li>Target release and dependencies recorded</li>
-          <li>Merged, or held with a target release and a reason</li>
-        </ul>
-      </div>
-      <div class="card">
-        <span class="tag">A release</span>
-        <ul>
-          <li>Release cut check clean</li>
-          <li>RC at the production version, then deployed, verified, rolled back and deployed again</li>
-          <li>Candidate signed off</li>
-          <li>Final tag on the accepted commit; package matches the candidate's checksums</li>
-          <li>Release notes published</li>
-          <li>Release branch merged back into develop</li>
-        </ul>
-      </div>
+      <div class="card"><span class="tag">Read only, run any time</span>
+        <dl class="cmds">
+          <dt>make demo-status</dt><dd>What UAT 1, UAT 2 and RC hold now</dd>
+          <dt>make deploy-history ENV=uat1</dt><dd>Deployments and rollbacks of a database</dd>
+          <dt>make overlap REF=feature/x</dt><dd>Who else changes the same objects</dd>
+          <dt>make release-cut-check RELEASE=X.Y</dt><dd>What a cut now would contain</dd>
+          <dt>make uat-archive ENV=uat1</dt><dd>Archived scripts, per deployment</dd>
+        </dl></div>
+      <div class="card"><span class="tag">On your machine</span>
+        <dl class="cmds">
+          <dt>make publish-dev</dt><dd>Build and publish to the dev database</dd>
+          <dt>make etl FROM=… TO=…</dt><dd>Load dev for a date window</dd>
+          <dt>make test</dt><dd>Everything the pipeline tests, on a throwaway server</dd>
+          <dt>make compose-uat ENV=uat1 …</dt><dd>Try a composition, without deploying</dd>
+          <dt>make help</dt><dd>All commands</dd>
+        </dl></div>
     </div>
-    <p class="muted small" style="margin-top:1rem">Recommendations and common pitfalls, each with the check that prevents it: <a href="@REPO_URL@/-/blob/develop/docs/ways-of-working.md">ways-of-working.md</a>.</p>
-  </div>
-</section>
-
-<section class="block">
-  <div class="wrap">
-    <h2>Environments</h2>
+    <h3 class="sub">Databases</h3>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Environment</th><th>Database</th><th>Receives</th><th>Lifetime</th></tr></thead>
+        <thead><tr><th>Name</th><th>Server / database</th><th>Holds</th><th>Restored?</th></tr></thead>
         <tbody>
-          <tr><td>dev</td><td class="mono">sqlserver-dev / DwhDemo</td><td>Developer publishes</td><td>Rebuilt at will</td></tr>
-          <tr><td>test / CI</td><td class="mono">sqlserver-test, CI service</td><td>Every pipeline: deterministic fixtures</td><td>Created and removed per run</td></tr>
-          <tr><td>UAT 1</td><td class="mono">sqlserver-uat / DwhDemo</td><td>Compositions: develop + features under test</td><td>Long-lived; restored only from production, by the DBA team</td></tr>
-          <tr><td>UAT 2</td><td class="mono">sqlserver-uat / DwhDemo_UAT2</td><td>Compositions: develop + features under test</td><td>Long-lived; restored only from production, by the DBA team</td></tr>
-          <tr><td>RC</td><td class="mono">sqlserver-rc / DwhDemo</td><td>Release candidates only</td><td>Long-lived, at the production version</td></tr>
+          <tr><td>dev</td><td class="mono">sqlserver-dev / DwhDemo</td><td>Your own work</td><td>Rebuild at will</td></tr>
+          <tr><td>test, CI</td><td class="mono">throwaway container</td><td>Small fixed test data</td><td>New on every run</td></tr>
+          <tr><td>UAT 1</td><td class="mono">sqlserver-uat / DwhDemo</td><td>develop + features under test</td><td rowspan="2">Only from production, by the DBA team</td></tr>
+          <tr><td>UAT 2</td><td class="mono">sqlserver-uat / DwhDemo_UAT2</td><td>develop + features under test</td></tr>
+          <tr><td>RC</td><td class="mono">sqlserver-rc / DwhDemo</td><td>Production's version, or a candidate</td><td>Never</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="muted small" style="margin-top:1rem">SQL Server 2022 in Docker, SQL Database Project (dacpac), T-SQL ETL with a Python runner, GitLab CI with a local runner for UAT and RC. Source data: the public AdventureWorks sample.</p>
-  </div>
-</section>
-
-<section class="block" id="evidence">
-  <div class="wrap">
-    <h2>Evidence</h2>
-    <p class="intro">The live demo walks through the whole process on GitLab: parallel features (one overlapping, one conflicting, one held for another team), a failed UAT deployment recovered, a release candidate rejected and fixed on the release branch, the release, and a hotfix through RC. Each act is linked to its pipeline and jobs in the demo script.</p>
+    <h3 class="sub">Done means</h3>
     <div class="grid c2">
-      <div class="card"><span class="tag">Phase 2</span><h3>Release process (0.4.0, 0.4.1)</h3><p><a href="@REPO_URL@/-/blob/develop/docs/demo-script.md">Demo script and evidence</a></p></div>
-      <div class="card"><span class="tag">Phase 1</span><h3>Deploy, fail, roll back, fix, release (0.3.1)</h3><p><a href="@REPO_URL@/-/blob/develop/docs/demo-v0.3.1.md">Demo and evidence</a></p></div>
+      <div class="card"><span class="tag">A feature</span><ul class="checks">
+        <li>Pipeline green, overlap report reviewed</li><li>Reversible, or the irreversible step approved for a later release</li><li>In UAT with its composition, loaded, quality checks passed</li><li>Signed off on the commit that is merged</li><li>Target release and dependencies in its record</li><li>Merged, or held with a reason</li><li>Documentation updated</li></ul></div>
+      <div class="card"><span class="tag">A release</span><ul class="checks">
+        <li>Cut check clean</li><li>RC started at production's version</li><li>Deployed, verified, rolled back, deployed again</li><li>Candidate signed off</li><li>Released package matches the candidate's checksums</li><li>Release notes published</li><li>Merged back into develop</li></ul></div>
     </div>
+    <p class="after">Read next: <a href="@REPO_URL@/-/blob/develop/docs/ways-of-working.md">ways of working and pitfalls</a> · <a href="@REPO_URL@/-/blob/develop/docs/development-guide.md">development guide</a> · <a href="@REPO_URL@/-/blob/develop/docs/architecture.md">architecture</a> · <a href="@REPO_URL@/-/tree/develop/docs/adr">decisions</a></p>
   </div>
 </section>
 </main>
 
 <footer>
-  <div class="wrap">
-    Personal learning project on public sample data. Documentation:
-    <a href="@REPO_URL@/-/blob/develop/docs/release-process.md">release process</a> ·
-    <a href="@REPO_URL@/-/blob/develop/docs/deployment-runbook.md">runbook</a> ·
-    <a href="@REPO_URL@/-/blob/develop/docs/architecture.md">architecture</a> ·
-    <a href="@REPO_URL@/-/blob/develop/docs/adr/0007-release-branches-and-shared-uat.md">ADR 0007</a>.
-    Built from <span class="mono">@COMMIT@</span>.
-  </div>
+  <div class="wrap">Personal learning project on public AdventureWorks sample data. For management and architects: <a href="deck.html">the deck</a>. Built from <span class="mono">@COMMIT@</span>.</div>
 </footer>
 </body>
 </html>

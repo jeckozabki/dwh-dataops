@@ -27,7 +27,7 @@ After phase 2: a shared UAT database that the DBA team restores from production 
 | [docs/deployment-runbook.md](docs/deployment-runbook.md) | Shared UAT compositions, RC, rollback vs fix-forward, UAT restored from production, runner and logins |
 | [docs/demo-script.md](docs/demo-script.md) | The phase 2 demo: parallel features, shared UAT, release candidate, hotfix |
 | [docs/demo-v0.3.1.md](docs/demo-v0.3.1.md) | The phase 1 demo and its evidence (v0.3.1) |
-| [site/](site/) | The overview site and deck for the team and management (GitLab Pages) |
+| [site/](site/) | GitLab Pages: the operating guide for the dev team (`index.html`) and the proposal deck for management and architects (`deck.html`) |
 | [docs/source-mapping.md](docs/source-mapping.md) | AdventureWorks → warehouse mapping |
 | [CLAUDE.md](CLAUDE.md), [.claude/skills/](.claude/skills/) | Working rules and skills for Claude Code (`sql-change`, `run-etl`, `deploy-uat`, `deploy-rc`, `recover-uat`, `release`) |
 
