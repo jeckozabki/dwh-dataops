@@ -13,6 +13,8 @@ Phase 1 (M0–M10, release v0.3.1): toolchain, SQL Server containers and samples
 
 Phase 2 (M11–M17, the team's release process, [ADR 0007](docs/adr/0007-release-branches-and-shared-uat.md)): UAT 1, UAT 2 and RC environments; shared UAT compositions; feature records, change sets and overlap reports; feature pipelines with a UAT sign-off gate; release branches, release candidates on RC and package promotion; documentation and the overview site. The live demo (M17) follows.
 
+After phase 2: a shared UAT database that the DBA team restores from production rejoins the process without losing the features under test ([ADR 0008](docs/adr/0008-uat-restored-from-production.md)).
+
 ## Documentation
 
 | Document | Contents |
@@ -22,7 +24,7 @@ Phase 2 (M11–M17, the team's release process, [ADR 0007](docs/adr/0007-release
 | [docs/development-guide.md](docs/development-guide.md) | From clone to a working environment; every `make` target |
 | [docs/ways-of-working.md](docs/ways-of-working.md) | Definitions of done, recommendations, pitfalls and the checks that prevent them |
 | [docs/release-process.md](docs/release-process.md) | Release cut, candidates on RC, release, merge back, hotfix |
-| [docs/deployment-runbook.md](docs/deployment-runbook.md) | Shared UAT compositions, RC, rollback vs fix-forward, runner and logins |
+| [docs/deployment-runbook.md](docs/deployment-runbook.md) | Shared UAT compositions, RC, rollback vs fix-forward, UAT restored from production, runner and logins |
 | [docs/demo-script.md](docs/demo-script.md) | The phase 2 demo: parallel features, shared UAT, release candidate, hotfix |
 | [docs/demo-v0.3.1.md](docs/demo-v0.3.1.md) | The phase 1 demo and its evidence (v0.3.1) |
 | [site/](site/) | The overview site and deck for the team and management (GitLab Pages) |

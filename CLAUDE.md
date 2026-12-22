@@ -70,7 +70,8 @@ change `DacVersion` (the release cut does).
   `uat-signoff`; develop: `refresh-uatN`, `etl-uatN`, `restored-uatN`, `rollback-uatN`.
 - After a production restore of a UAT database (ADR 0008, runbook §10): the DBA team runs
   `deploy/dba/uat-post-restore.sql`, then the develop job `restored-uatN` (`scripts/uat-restored.sh`)
-  adopts the release and redeploys the composition kept in the archive. Never restore one yourself,
+  adopts the release and redeploys the composition kept in the archive. Never restore one yourself
+  (the demo's stand-in, `scripts/demo-dba-restore.sh`, only with explicit approval),
   and never use `--adopt` directly for this: it would lose the composition.
 - UAT ops: manual jobs on the local runner (container,
   docker executor, tag `uat-local`, protected refs only). All other jobs run on a second

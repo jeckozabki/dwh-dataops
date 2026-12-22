@@ -74,7 +74,7 @@
     <div class="card"><h3>Conflict stops</h3><p>Features that can't be merged or built together stop the deployment, which names the feature.</p></div>
     <div class="card"><h3>Remove, refresh</h3><p>A rejected feature can be taken out; a new develop comes in and merged features drop out.</p></div>
   </div>
-  <p class="lead" style="margin-top:1.2rem">No restores. Every deployment has its own rollback script, and the history records what each database holds.</p>
+  <p class="lead" style="margin-top:1.2rem">Every deployment has its own rollback script, and the archive records what each database holds. When the DBA team restores one from production for recent data, its features are redeployed from that record.</p>
 </section>
 
 <section class="slide">
