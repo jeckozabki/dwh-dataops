@@ -9,7 +9,7 @@ How a release goes from `develop` to a promoted release package (brief §9.6, AD
 | 3. Candidate | tag `vX.Y.Z-rc.N` on `release/X.Y` → `release-package` | rebuilding at release time |
 | 4. RC | `rc-deploy` → `rc-verify` → `rc-rehearse` → `rc-signoff` | an untested forward script, untested rollback |
 | 5. Release | tag `vX.Y.Z` on the accepted candidate's commit → `release-promote` | shipping something other than what was tested |
-| 6. Merge back | MR `release/X.Y` → develop; `merge-back-check` | fixes lost, dropped features lost on develop |
+| 6. Merge back | `chore/merge-back-X.Y` (develop + merge of `release/X.Y`) → develop; `merge-back-check` | fixes lost, dropped features lost on develop |
 
 ## 1. Readiness
 
@@ -58,7 +58,7 @@ The RC jobs are manual, run on the local runner against `sqlserver-rc`/`DwhDemo`
 | Job | What it does | Job variables |
 |---|---|---|
 | `rc-deploy` | Refuses unless RC is at the package's previous release (the production version) without drift, and RC's own deploy report lists the package's operations. Then deploys with the usual archive, rollback script and history. | `RC_ALLOW_BASELINE=true` only for RC's first release; `RC_ALLOW_IRREVERSIBLE=true` only after approval |
-| `rc-verify` | Runs a full ETL batch as `dwh_etl`, requires all DQ checks to pass, reruns the batch, and requires every warehouse table to be unchanged (fingerprints). It reconciles the totals with the previous release's RC report and records durations in `rc-report.json` / `.md`. | `RC_RECONCILIATION_NOTE` to explain an intended difference |
+| `rc-verify` | Runs a full ETL batch as `dwh_etl`, requires all DQ checks to pass, reruns the batch, and requires every warehouse table to be unchanged (fingerprints: row count plus the sum of a SHA-256 of each row as JSON; not `CHECKSUM_AGG(BINARY_CHECKSUM())`, which is XOR-based and misses the same change in an even number of rows). It reconciles the totals with the previous release's RC report and records durations in `rc-report.json` / `.md`. | `RC_RECONCILIATION_NOTE` to explain an intended difference |
 | `rc-rehearse` | Applies the deployment's rollback script, verifies RC equals the previous release, then deploys the candidate again. | `CONFIRM_DATABASE=DwhDemo` |
 | `rc-signoff` | Blocks the pipeline until run. Passes only after a passed `rc-verify` and `rc-rehearse` of this candidate, and records the sign-off. The candidate's report becomes the next release's reconciliation baseline. | `SIGNOFF_NOTE` |
 
@@ -82,7 +82,18 @@ git push origin v0.4.0                   # approval
 
 ## 6. Merge back
 
-Open a merge request `release/0.4` → `develop` once the release is tagged (and after each fix, if develop needs it sooner). `merge-back-check` runs on develop and release pipelines (`make merge-back-check` locally):
+Once the release is tagged (and after each fix, if develop needs it sooner), merge the release branch into develop through a short-lived branch:
+
+```bash
+git fetch origin
+git switch -c chore/merge-back-0.4 origin/develop
+git merge --no-ff origin/release/0.4      # on a DacVersion conflict, keep develop's
+git push -u origin chore/merge-back-0.4   # then an MR into develop
+```
+
+Not an MR from `release/0.4` itself: with semi-linear merges GitLab merges only a branch that contains develop's head, and the release branch can't be rebased (protected, no force push, and its commits carry the tags). The merge commit on the chore branch keeps the release commits unchanged, so they become ancestors of develop. Found in the M17 demo rehearsal.
+
+`merge-back-check` runs on develop and release pipelines (`make merge-back-check` locally):
 - fixes on the release branch that are missing from develop;
 - release-only commits (the cut, feature drops), which need nothing;
 - feature drops that reached develop, each with the `git revert` that undoes it.
@@ -94,7 +105,7 @@ Open a merge request `release/0.4` → `develop` once the release is tagged (and
 1. Branch `hotfix/<id>-<slug>` from the release tag (`v0.4.0`). Set `DacVersion` 0.4.1 there: on a hotfix, the version is part of the fix.
 2. MR into `release/0.4`.
 3. Tag `v0.4.1-rc.1`. The previous release is now v0.4.0, so RC must be at 0.4.0, and the reconciliation compares with 0.4.0's report.
-4. RC jobs, tag `v0.4.1`, merge back.
+4. RC jobs, tag `v0.4.1`, merge back (§6; keep develop's `DacVersion`).
 
 ## RC's first release
 

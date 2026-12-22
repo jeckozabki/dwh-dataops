@@ -31,7 +31,7 @@ flowchart LR
 | ETL orchestration | `src/python/dwh_etl` | Python 3.13, `mssql-python`; CLI `dwh-etl run / dq / status` |
 | Environments | `docker/compose.yaml` | SQL Server 2022 CU28 containers: dev, UAT, test (disposable); GitLab runner |
 | Tests | `tests/` | pytest (unit, integration, DQ, smoke, deploy), sqlfluff, ruff, mypy |
-| CI/CD | `.gitlab-ci.yml` | gitlab.com shared runners plus one local runner for UAT |
+| CI/CD | `.gitlab-ci.yml` | gitlab.com, all jobs on local runners (one for CI, one for UAT and RC) |
 | Deployment and recovery | `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/deploytool.py` | SqlPackage 170.5.96 (local .NET tool) |
 
 ## 2. Environments
@@ -111,7 +111,7 @@ flowchart LR
     FT[tag vX.Y.Z] --> PR[release-promote<br/>verified, not rebuilt]
 ```
 
-- **Shared runners** run validate, build, test and package.
+- **The local CI runner** runs validate, build, test and package: untagged jobs from any ref, with no access to the UAT network or the archive. The gitlab.com instance runners are off for the project, to use no CI minutes (runbook §8).
 - **UAT and RC jobs** run on a **local runner**: a container with the docker executor, project-locked, protected refs only, tag `uat-local`. Their jobs join the `dwh-uat` network and mount the deployment archive volume.
 - **Feature and hotfix branches run branch pipelines**, even with an open merge request. On a protected branch they get the protected UAT variables and the local runner, which merge request pipelines do not.
 - **Release packages** are built once per release candidate: the dacpac, a forward script and report, and a rollback script, all generated offline against the previous release (by semver). The final tag promotes the accepted candidate's package. Nothing is deployed to production.

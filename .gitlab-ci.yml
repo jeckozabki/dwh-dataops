@@ -8,8 +8,9 @@
 #              offline forward/rollback scripts vs the previous release) and store it in the
 #              package registry; the final tag vX.Y.Z promotes the accepted candidate's package
 #              (checksums verified, never rebuilt). develop: release readiness (cut check of the
-#              next release); develop and release/*: merge-back check. Nothing is deployed from
-#              shared runners.
+#              next release); develop and release/*: merge-back check. These jobs run on the local CI
+#              runner (untagged, any ref, no UAT network; gitlab.com runners are off). Nothing
+#              is deployed from it.
 #   uat      : manual, on the local runner (tag uat-local, protected refs only). The shared UAT
 #              databases (UAT 1 = sqlserver-uat/DwhDemo, UAT 2 = sqlserver-uat/DwhDemo_UAT2) are
 #              always deployed as a composition: develop + each feature under test at a recorded

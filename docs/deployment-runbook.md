@@ -89,6 +89,8 @@ Run the manual job **`rollback-uat1`** / **`rollback-uat2`** (develop pipeline) 
 - `ROLLBACK_REF`: the deployment's ref, from the deploy job's log or `make deploy-history ENV=<env>`;
 - `CONFIRM_DATABASE`: the database name (`DwhDemo`, or `DwhDemo_UAT2` for UAT 2).
 
+Any develop pipeline's job can be used: GitLab's *Prevent outdated deployment jobs* is off (`scripts/runner.sh gitlab-settings`). It refused every job of a pipeline older than the last one that deployed to the environment, across all branches, so one feature deployment blocked develop's `refresh-uatN` and `rollback-uatN` (found in the M17 demo run). What it protected against, an old feature pipeline putting an outdated commit into UAT, `compose.py` refuses itself: a feature is deployed only at its branch's current commit.
+
 Read the deployment's `rollback.sql` and `rollback-discards.json` (job artifacts) before you start it. Break-glass on the host: `make rollback-uat ENV=<env> REF=<ref>`, which asks you to type the database name. Either way, `scripts/rollback.sh`:
 1. Refuses unless the deployment is the **current version**. Only the latest deployment can be rolled back. To go back further, roll back one deployment at a time.
 2. Refuses on drift: the target must still equal that deployment's dacpac.
@@ -137,13 +139,20 @@ All of them run `scripts/rc.sh` with the release package. RC is never restored. 
 
 ## 8. Local runner and logins
 
-**Runner.** The UAT and RC jobs run on a GitLab runner in a container on this machine (`docker/compose.yaml`, profile `runner`, image pinned by digest). It uses the **docker executor**: each job runs in the pinned CI image, attached to the `dwh-uat` network to reach `sqlserver-uat` and `sqlserver-rc`, with the archive volume mounted at `/deployments`.
+**Runners.** All jobs run on GitLab runners in one container on this machine (`docker/compose.yaml`, profile `runner`, image pinned by digest), with the **docker executor**. The container holds two registrations with different powers:
+
+- **UAT runner** (`register`): the UAT and RC jobs. Each job runs in the pinned CI image, attached to the `dwh-uat` network to reach `sqlserver-uat` and `sqlserver-rc`, with the archive volume mounted at `/deployments`.
+- **CI runner** (`register-ci`): every other job (lint, tests, build, packages, Pages), from any ref. It is on neither the `dwh-uat` network nor the archive volume, so a feature or MR pipeline cannot reach UAT or RC. It may start one service, the integration job's SQL Server image.
+
+The gitlab.com instance runners are off for the project (`scripts/runner.sh shared-runners off`), so pipelines use no CI minutes. `shared-runners on` brings them back, for example while this machine is off.
 
 | Control | Setting |
 |---|---|
 | Scope | Project runner, `locked` to this project |
-| Which jobs | `access_level = ref_protected`: protected refs only (`develop`, `feature/*`, `hotfix/*`, `release/*`, tags `v*`); tag `uat-local`; `run_untagged = false`; `concurrent = 1` |
-| Containers | `privileged = false`; `allowed_images = mcr.microsoft.com/dotnet/sdk:*`; no services allowed; pull policy `if-not-present` only |
+| Which jobs (UAT) | `access_level = ref_protected`: protected refs only (`develop`, `feature/*`, `hotfix/*`, `release/*`, tags `v*`); tag `uat-local`; `run_untagged = false`; `limit = 1` |
+| Which jobs (CI) | `access_level = not_protected`, `run_untagged = true` (tag `ci-local`); `limit = 3` (`scripts/runner.sh ci-limit N`): each job has its own containers, and each integration job its own SQL Server (about 2 GB). The protected UAT/RC passwords are never given to unprotected refs. |
+| Concurrency | `concurrent = 4`: three CI jobs and one UAT job at a time; the UAT and RC jobs are serialized per database by their resource groups anyway |
+| Containers | `privileged = false`; pull policy `if-not-present` only. UAT: `allowed_images = mcr.microsoft.com/dotnet/sdk:*`, no services. CI: also `registry.gitlab.com/security-products/*` (secret detection); services only `mcr.microsoft.com/mssql/server:*` |
 | Secrets | The runner token lives only in the `dwh-runner-config` volume. `scripts/runner.sh` never prints it; don't run `gitlab-runner list`, which does. |
 
 The runner mounts the Docker socket, which is root-equivalent on this host. That is accepted for a personal demo machine, given the controls above. Note what protected `feature/*` branches mean: anyone allowed to push one can change `.gitlab-ci.yml` on it, and so reach the UAT passwords. Developers are trusted with UAT. A team that must keep developers away from those passwords runs its deployments from a separate project that feature branches cannot edit.
@@ -168,13 +177,15 @@ make up                           # SQL Server containers (dev, UAT, RC) + dwh-u
 make samples                      # restore AdventureWorks into each instance
 make uat-logins rc-logins         # logins (+ users in databases that exist)
 make runner-up runner-register    # runner container; creates the project runner on GitLab
+make runner-register-ci           # second registration for the CI jobs
+./scripts/runner.sh shared-runners off   # every job on this machine
 ./scripts/runner.sh gitlab-settings   # branches, protections, merge method (ADR 0007)
 ./scripts/runner.sh ci-variables  # UAT_* and RC_* CI/CD variables from docker/.env
 ./scripts/runner.sh migrate-archive   # only if an archive exists in .data/deployments/uat
 make runner-status
 ```
 
-To rotate a login password, change it in `docker/.env`, then run `make uat-logins` (or `rc-logins`) and `./scripts/runner.sh ci-variables`. To retire the runner, run `scripts/runner.sh unregister --confirm`, which deletes it on GitLab and in the container.
+To rotate a login password, change it in `docker/.env`, then run `make uat-logins` (or `rc-logins`) and `./scripts/runner.sh ci-variables`. To retire a runner, run `scripts/runner.sh unregister --confirm` (or `unregister-ci --confirm`), which deletes it on GitLab and in the container; turn the instance runners back on first (`shared-runners on`) if pipelines should keep running.
 
 ## 9. Known limitations
 

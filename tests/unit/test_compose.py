@@ -115,6 +115,18 @@ def test_redeploying_one_feature_keeps_the_others(repo: Path) -> None:
     assert c["features"][0]["since"] == since, "a keeps its place and join time"
 
 
+def test_an_outdated_commit_of_a_feature_is_refused(repo: Path) -> None:
+    a = branch(repo, "feature/a", {"new_a.sql": "a\n"})
+    git(repo, "switch", "-q", "feature/a")
+    commit(repo, {"new_a.sql": "a2\n"}, "a2")
+    git(repo, "switch", "-q", "develop")
+    out = compose(
+        repo, "plan", "--repo", str(repo), "--env", "uat1", "--base", "develop",
+        "--feature", f"feature/a@{a}",
+    )  # fmt: skip
+    assert out.returncode == 2 and "not the branch's current commit" in out.stderr
+
+
 def test_a_merged_feature_drops_out(repo: Path) -> None:
     a = branch(repo, "feature/a", {"new_a.sql": "a\n"})
     b = branch(repo, "feature/b", {"new_b.sql": "b\n"})

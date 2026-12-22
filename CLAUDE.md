@@ -69,7 +69,9 @@ change `DacVersion` (the release cut does).
   dacpac. Feature pipelines: `deploy-uatN`, `remove-from-uatN`, `etl-uatN` and the blocking
   `uat-signoff`; develop: `refresh-uatN`, `etl-uatN`, `rollback-uatN`.
 - UAT ops: manual jobs on the local runner (container,
-  docker executor, tag `uat-local`, protected refs only). Logins `dwh_deployer` (`dbcreator`) /
+  docker executor, tag `uat-local`, protected refs only). All other jobs run on a second
+  registration in the same container (`register-ci`: untagged, any ref, no UAT network or archive);
+  gitlab.com instance runners are off for the project (`runner.sh shared-runners on|off`). Logins `dwh_deployer` (`dbcreator`) /
   `dwh_etl`, separate per instance, never SA. Archive in volume `dwh-uat-deployments`. Never print the runner token (`gitlab-runner list`
   shows it). Running a UAT or RC job needs explicit approval, like any UAT deployment.
 - Role permissions are compared by the deploy scripts themselves (`role_permission_revokes`):

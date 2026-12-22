@@ -1,0 +1,4 @@
+feature = "feature/m17-demo-evidence"
+title = "Demo run evidence, merge back through a branch, local CI runner"
+target_release = "0.5"
+notes = "Evidence of the recorded demo run in docs/demo-script.md; merge back via chore/merge-back-X.Y; new pitfalls; all CI jobs on a local runner (gitlab.com runners off)."

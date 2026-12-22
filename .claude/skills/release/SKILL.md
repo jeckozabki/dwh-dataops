@@ -22,7 +22,7 @@ Production is never deployed by CI. A release is a release branch, a candidate t
 5. **Defect on RC:** reject the candidate (`rollback-rc`), fix by MR into `release/0.4`, tag `rc.2`, repeat 3–4.
    **Dropping a feature:** revert its merge commit on `release/0.4` with the trailer `Dropped-Feature: feature/<branch>`; after the merge back, revert the revert on develop.
 6. **Release:** `git tag -a v0.4.0 'v0.4.0-rc.2^{commit}' -m "Release 0.4.0"`, push after approval. `release-promote` verifies the candidate's package (checksums, commit) and publishes it with `promotion.json` (`"rebuilt": false`). It fails if no candidate is on that commit.
-7. **Merge back:** MR `release/0.4` → develop. `make merge-back-check` (and the `merge-back-check` job) lists fixes missing from develop and drops still to undo. On a `DacVersion` conflict (after a hotfix), keep develop's.
+7. **Merge back:** `chore/merge-back-0.4` from `origin/develop`, `git merge --no-ff origin/release/0.4`, push, MR into develop (an MR straight from `release/0.4` is blocked by semi-linear merges, and the release branch is never rebased). `make merge-back-check` (and the `merge-back-check` job) lists fixes missing from develop and drops still to undo. On a `DacVersion` conflict (after a hotfix), keep develop's.
 8. **Report:** the tag, the previous release, the classification (call out `irreversible` for the production change board), the package link, the release notes, held features carried to the next release.
 
 ## Hotfix
